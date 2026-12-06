@@ -958,6 +958,10 @@ button, input, select, textarea {
   color: #ffffff;
 }
 
+.tag-pill.active .legend-dot {
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85);
+}
+
 .item-note-input {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);

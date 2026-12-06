@@ -1,4 +1,4 @@
-const CACHE_NAME = 'desk-presence-shell-v20';
+const CACHE_NAME = 'desk-presence-shell-v21';
 const APP_SHELL = [
   './',
   './index.html',

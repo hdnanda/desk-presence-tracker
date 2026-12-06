@@ -234,6 +234,7 @@ class AWClient {
     }
 
     // 4. Accumulate window/tab durations AFTER subtracting silent AFK intervals (preventing double-counting)
+    const rawWindowIntervals = [];
     for (const ev of rawWindowEvents) {
       const rawApp = (ev.data && ev.data.app) || 'Unknown';
       const cleanAppName = this.formatAppName(rawApp);
@@ -244,9 +245,12 @@ class AWClient {
       const evEnd = evStart + (rawDur * 1000);
       let activeDur = rawDur;
 
-      if (!Number.isNaN(evStart) && evEnd > evStart && silentAfkStretches.length > 0) {
-        const { remainingSec } = this.subtractIntervals(evStart, evEnd, silentAfkStretches);
-        activeDur = remainingSec;
+      if (!Number.isNaN(evStart) && evEnd > evStart) {
+        rawWindowIntervals.push({ startMs: evStart, endMs: evEnd });
+        if (silentAfkStretches.length > 0) {
+          const { remainingSec } = this.subtractIntervals(evStart, evEnd, silentAfkStretches);
+          activeDur = remainingSec;
+        }
       }
 
       const overlappedAudibleAfk = (!Number.isNaN(evStart) && evEnd > evStart && mergedAudibleAfkRanges.length > 0)
@@ -293,10 +297,57 @@ class AWClient {
       }
     }
 
+    // 4B. Web-watcher fallback for uncovered gaps (e.g. if aw-watcher-window stalled or missed events)
+    // Subtract both covered window intervals AND silent AFK stretches so time is never double-counted.
+    if (rawWebEvents.length > 0) {
+      const excludedFromWeb = this.mergeIntervals([...rawWindowIntervals, ...silentAfkStretches], 0);
+      const webBrowserLabel = this.getWebWatcherBrowserName();
+      const webRawApp = webBrowserLabel === 'Microsoft Edge' ? 'msedge.exe'
+        : webBrowserLabel === 'Firefox' ? 'firefox.exe'
+        : webBrowserLabel === 'Brave' ? 'brave.exe'
+        : 'chrome.exe';
+
+      for (const wev of rawWebEvents) {
+        const wStart = new Date(wev.timestamp).getTime();
+        const wDur = typeof wev.duration === 'number' ? wev.duration : 0;
+        const wEnd = wStart + (wDur * 1000);
+        if (Number.isNaN(wStart) || wEnd <= wStart) continue;
+
+        const { remainingSec } = this.subtractIntervals(wStart, wEnd, excludedFromWeb);
+        if (remainingSec <= 0) continue;
+
+        const rawTitle = (wev.data && wev.data.title) || '';
+        const tabTitle = this.formatBrowserTabTitle(rawTitle);
+        const groupKey = `tab::${webBrowserLabel}::${tabTitle}`;
+        if (!appMap.has(groupKey)) {
+          const domain = webDomainMap.get(tabTitle);
+          const detail = domain ? `${webBrowserLabel} • ${domain}` : webBrowserLabel;
+          appMap.set(groupKey, {
+            name: tabTitle,
+            rawApp: webRawApp,
+            titles: new Set([detail]),
+            durationSec: 0,
+            audibleWhileHandsOff: false,
+            type: 'tab'
+          });
+        }
+
+        const entry = appMap.get(groupKey);
+        entry.durationSec += remainingSec;
+
+        const overlappedAudibleAfk = mergedAudibleAfkRanges.length > 0
+          ? this.subtractIntervals(wStart, wEnd, mergedAudibleAfkRanges).overlapSec > 0
+          : false;
+        if (overlappedAudibleAfk && wev.data && wev.data.audible === true) {
+          entry.audibleWhileHandsOff = true;
+        }
+      }
+    }
+
     // 5. Emit remaining silent AFK stretches (>= 60s) with Phase 6 window context
     for (const stretch of silentAfkStretches) {
       const beforeWin = await this.queryWindowBefore(stretch.startMs, sessionStartISO);
-      const afterWin = this.findWindowAfter(stretch.endMs, rawWindowEvents);
+      const afterWin = this.findWindowAfter(stretch.endMs, rawWindowEvents, rawWebEvents);
 
       const nowMs = Date.now();
       const isOngoing = (nowMs - stretch.endMs) < 30000;
@@ -402,64 +453,111 @@ class AWClient {
     };
   }
 
+  getWebWatcherBrowserName() {
+    const id = (this.webBucketId || '').toLowerCase();
+    if (id.includes('edge')) return 'Microsoft Edge';
+    if (id.includes('firefox')) return 'Firefox';
+    if (id.includes('brave')) return 'Brave';
+    return 'Google Chrome';
+  }
+
   /**
-   * Queries for the single most recent window-watcher event whose start time is <=
-   * the AFK stretch's start time, bounded only by session start (no fixed 2-minute limit).
+   * Queries for the single most recent window-watcher (or web-watcher fallback) event
+   * whose start time is <= the AFK stretch's start time, bounded only by session start.
    * @param {number} afkStartMs - Timestamp in ms when AFK stretch started
    * @param {string} sessionStartISO - ISO string of session start boundary
    * @returns {Promise<Object|null>} Most recent window event before AFK
    */
   async queryWindowBefore(afkStartMs, sessionStartISO) {
-    if (!this.windowBucketId || !this.activeBase) return null;
+    if (!this.activeBase || (!this.windowBucketId && !this.webBucketId)) return null;
 
-    try {
-      // Allow slight 2s clock skew between independent watcher processes
-      const endISO = new Date(afkStartMs + 2000).toISOString();
-      const url = `${this.activeBase}/buckets/${encodeURIComponent(this.windowBucketId)}/events?start=${encodeURIComponent(sessionStartISO)}&end=${encodeURIComponent(endISO)}&limit=10`;
-      const res = await fetch(url);
-      if (res.ok) {
-        const events = await res.json();
-        // ActivityWatch returns events sorted descending by timestamp (most recent first)
-        for (const ev of events) {
-          if (ev && ev.data && ev.data.title && ev.data.title.trim().length > 0) {
-            return ev;
+    let bestWin = null;
+    const endISO = new Date(afkStartMs + 2000).toISOString();
+
+    if (this.windowBucketId) {
+      try {
+        const url = `${this.activeBase}/buckets/${encodeURIComponent(this.windowBucketId)}/events?start=${encodeURIComponent(sessionStartISO)}&end=${encodeURIComponent(endISO)}&limit=10`;
+        const res = await fetch(url);
+        if (res.ok) {
+          const events = await res.json();
+          for (const ev of events) {
+            if (ev && ev.data && ev.data.title && ev.data.title.trim().length > 0) {
+              bestWin = ev;
+              break;
+            }
+          }
+          if (!bestWin && events.length > 0 && events[0].data && events[0].data.app) {
+            bestWin = events[0];
           }
         }
-        // If no events had a non-empty title, return the most recent event with an app name
-        if (events.length > 0 && events[0].data && events[0].data.app) {
-          return events[0];
-        }
+      } catch (err) {
+        console.warn('Error querying window before AFK:', err);
       }
-    } catch (err) {
-      console.warn('Error querying window before AFK:', err);
     }
-    return null;
+
+    // Fallback to web-watcher if window-watcher has no recent event before AFK
+    const bestWinMs = bestWin ? new Date(bestWin.timestamp).getTime() : 0;
+    if (this.webBucketId && (!bestWin || (afkStartMs - bestWinMs) > 5 * 60 * 1000)) {
+      try {
+        const webUrl = `${this.activeBase}/buckets/${encodeURIComponent(this.webBucketId)}/events?start=${encodeURIComponent(sessionStartISO)}&end=${encodeURIComponent(endISO)}&limit=10`;
+        const res = await fetch(webUrl);
+        if (res.ok) {
+          const webEvents = await res.json();
+          for (const wev of webEvents) {
+            if (wev && wev.data && wev.data.title && wev.data.title.trim().length > 0) {
+              const wevMs = new Date(wev.timestamp).getTime();
+              if (!bestWin || wevMs > bestWinMs) {
+                bestWin = {
+                  timestamp: wev.timestamp,
+                  duration: wev.duration,
+                  data: {
+                    app: this.getWebWatcherBrowserName(),
+                    title: this.formatBrowserTabTitle(wev.data.title)
+                  }
+                };
+              }
+              break;
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('Error querying web fallback before AFK:', err);
+      }
+    }
+
+    return bestWin;
   }
 
   /**
-   * Finds the window in focus immediately after AFK ended
+   * Finds the window in focus immediately after AFK ended (with web-watcher fallback)
    */
-  findWindowAfter(afkEndMs, rawWindowEvents) {
-    if (!rawWindowEvents || rawWindowEvents.length === 0) return null;
+  findWindowAfter(afkEndMs, rawWindowEvents, rawWebEvents = []) {
+    const pickFirstAfter = (events, isWeb = false) => {
+      if (!events || events.length === 0) return null;
+      const sorted = [...events].sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
 
-    const sorted = [...rawWindowEvents].sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+      for (const w of sorted) {
+        const wStart = new Date(w.timestamp).getTime();
+        const wEnd = wStart + ((w.duration || 0) * 1000);
+        const hasInfo = w.data && (w.data.title || w.data.app);
 
-    for (const w of sorted) {
-      const wStart = new Date(w.timestamp).getTime();
-      const wEnd = wStart + ((w.duration || 0) * 1000);
-
-      // Event covering afkEndMs
-      if (wStart <= afkEndMs && wEnd >= afkEndMs) {
-        return w;
-      }
-      // First event starting after afkEndMs (within 60 seconds)
-      if (wStart >= afkEndMs && wStart <= afkEndMs + 60000) {
-        if (w.data && (w.data.title || w.data.app)) {
-          return w;
+        if ((wStart <= afkEndMs && wEnd >= afkEndMs) || (wStart >= afkEndMs && wStart <= afkEndMs + 60000)) {
+          if (!hasInfo) continue;
+          if (!isWeb) return w;
+          return {
+            timestamp: w.timestamp,
+            duration: w.duration,
+            data: {
+              app: this.getWebWatcherBrowserName(),
+              title: this.formatBrowserTabTitle(w.data.title)
+            }
+          };
         }
       }
-    }
-    return null;
+      return null;
+    };
+
+    return pickFirstAfter(rawWindowEvents, false) || pickFirstAfter(rawWebEvents, true);
   }
 
   /**
