@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Desk Presence Tracker</title>
+  
+  <!-- PWA Meta Tags -->
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#0f1115" id="meta-theme-color">
+  <meta name="description" content="Self-report desk presence and engagement tracker.">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Desk Presence">
+
+  <script>
+    (function () {
+      try {
+        var savedTheme = localStorage.getItem('deskPresenceTheme');
+        if (savedTheme === 'flip') {
+          document.documentElement.dataset.theme = 'flip';
+          var meta = document.getElementById('meta-theme-color');
+          if (meta) meta.setAttribute('content', '#000000');
+        }
+      } catch (_) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-container">
+    <!-- App Header -->
+    <header class="app-header">
+      <div class="brand">
+        <img src="icons/icon-192.png" alt="App Icon" class="brand-icon">
+        <h1 class="brand-title">Desk Presence Tracker</h1>
+      </div>
+      <div class="header-actions">
+        <div id="header-aw-status" class="aw-status-badge aw-header-badge" title="ActivityWatch connection status (click to refresh)" role="button" tabindex="0">
+          <span class="status-indicator-dot" id="header-aw-dot"></span>
+          <span id="header-aw-text">Checking AW...</span>
+        </div>
+        <button id="btn-theme-toggle" class="theme-switch-btn" type="button" role="switch" aria-checked="false" title="Switch between Default and Flip Clock theme">
+          <span class="theme-switch-label">Flip UI</span>
+          <span class="theme-switch-track">
+            <span class="theme-switch-thumb"></span>
+          </span>
+        </button>
+        <button id="btn-settings" class="icon-btn" title="Settings" aria-label="Settings">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+          Settings
+        </button>
+      </div>
+    </header>
+
+    <!-- Notification Permission Banner (shown if permission is not yet granted) -->
+    <div id="notif-permission-banner" class="notif-banner" style="display: none;">
+      <span>Enable desktop notifications for recurring check-in prompts while working in other apps.</span>
+      <button id="btn-request-notif">Enable Notifications</button>
+    </div>
+
+    <!-- Screen 1: Setup Screen -->
+    <main id="screen-setup" class="screen active">
+      <div class="card">
+        <h2 class="card-title">New Tracking Session</h2>
+        
+        <div class="form-group">
+          <label class="form-label">Check-in Interval</label>
+          <div class="interval-options" id="setup-interval-selector">
+            <button type="button" class="interval-btn" data-minutes="15">15m</button>
+            <button type="button" class="interval-btn" data-minutes="20">20m</button>
+            <button type="button" class="interval-btn active" data-minutes="30">30m</button>
+            <button type="button" class="interval-btn" data-minutes="45">45m</button>
+          </div>
+        </div>
+
+        <button id="btn-start-session" class="btn btn-primary" style="margin-top: 6px;">
+          Start Session
+        </button>
+      </div>
+
+      <div class="history-section">
+        <div class="setup-tabs-bar" role="tablist">
+          <button type="button" id="tab-history" class="setup-tab-btn active" role="tab" aria-selected="true">Past Days History</button>
+          <button type="button" id="tab-analytics" class="setup-tab-btn" role="tab" aria-selected="false">Analytics &amp; Wrapped</button>
+        </div>
+
+        <div id="panel-history">
+          <div id="history-container" class="history-list">
+            <!-- Rendered dynamically -->
+          </div>
+        </div>
+
+        <div id="panel-analytics" style="display: none;">
+          <div class="analytics-header-row">
+            <div>
+              <h2 class="card-title">Last 7 Days</h2>
+              <div id="analytics-range-label" class="timer-subtext" style="font-size: 0.82rem;">--</div>
+            </div>
+            <button id="btn-open-wrapped" class="btn btn-primary btn-sm" type="button">
+              Weekly Wrapped
+            </button>
+          </div>
+
+          <div class="analytics-stats-grid">
+            <div class="stat-box">
+              <div id="weekly-focus-time" class="stat-value">0h 00m</div>
+              <div class="stat-label">Focused Work</div>
+            </div>
+            <div class="stat-box">
+              <div id="weekly-working-pct" class="stat-value">--%</div>
+              <div class="stat-label">Working %</div>
+            </div>
+            <div class="stat-box">
+              <div id="weekly-days-count" class="stat-value">0</div>
+              <div class="stat-label">Active Days</div>
+            </div>
+            <div class="stat-box">
+              <div id="weekly-peak-hour" class="stat-value">--</div>
+              <div class="stat-label">Peak Hour</div>
+            </div>
+          </div>
+
+          <div class="card analytics-table-card">
+            <h3 class="card-title">Daily Breakdown</h3>
+            <div class="analytics-table-wrap">
+              <table class="analytics-table">
+                <thead>
+                  <tr>
+                    <th>Day</th>
+                    <th>Work</th>
+                    <th>Other</th>
+                    <th>Focus</th>
+                    <th>Timeline</th>
+                  </tr>
+                </thead>
+                <tbody id="weekly-days-table-body">
+                  <!-- Rendered dynamically -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card analytics-table-card">
+            <h3 class="card-title">Top Activities (7 Days)</h3>
+            <div class="analytics-table-wrap">
+              <table class="analytics-table">
+                <thead>
+                  <tr>
+                    <th>Activity / Tab</th>
+                    <th>Category</th>
+                    <th style="text-align: right;">Time</th>
+                  </tr>
+                </thead>
+                <tbody id="weekly-top-apps-body">
+                  <!-- Rendered dynamically -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Screen 2: Active Session Screen -->
+    <main id="screen-active" class="screen">
+      <div class="timer-hero">
+        <button id="btn-active-theme-toggle" class="theme-switch-btn timer-hero-theme-toggle" type="button" role="switch" aria-checked="false" title="Switch between Default Dark and Flip Clock vibe">
+          <span class="theme-switch-label">Flip UI</span>
+          <span class="theme-switch-track">
+            <span class="theme-switch-thumb"></span>
+          </span>
+        </button>
+        <div class="timer-subtext">Next Check-in In</div>
+        <div id="timer-countdown" class="timer-countdown">30:00</div>
+        <div id="flip-clock-display" class="flip-clock-display" aria-hidden="true">
+          <div class="flip-card" id="flip-card-min" data-value="30">
+            <span class="flip-card-tag">MIN</span>
+            <div class="flip-half flip-top">
+              <div class="flip-half-inner"><span class="flip-digits" id="flip-min">30</span></div>
+            </div>
+            <div class="flip-half flip-bottom">
+              <div class="flip-half-inner"><span class="flip-digits">30</span></div>
+            </div>
+            <div class="flip-half flip-leaf-top">
+              <div class="flip-half-inner"><span class="flip-digits">30</span></div>
+            </div>
+            <div class="flip-half flip-leaf-bottom">
+              <div class="flip-half-inner"><span class="flip-digits">30</span></div>
+            </div>
+          </div>
+          <div class="flip-card" id="flip-card-sec" data-value="00">
+            <span class="flip-card-tag">SEC</span>
+            <div class="flip-half flip-top">
+              <div class="flip-half-inner"><span class="flip-digits" id="flip-sec">00</span></div>
+            </div>
+            <div class="flip-half flip-bottom">
+              <div class="flip-half-inner"><span class="flip-digits">00</span></div>
+            </div>
+            <div class="flip-half flip-leaf-top">
+              <div class="flip-half-inner"><span class="flip-digits">00</span></div>
+            </div>
+            <div class="flip-half flip-leaf-bottom">
+              <div class="flip-half-inner"><span class="flip-digits">00</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="timer-subtext" id="session-started-label">Session started at --:--</div>
+      </div>
+
+      <div class="session-stats-row">
+        <div class="stat-box">
+          <div id="stat-elapsed" class="stat-value">00:00:00</div>
+          <div class="stat-label">Elapsed Time</div>
+        </div>
+        <div class="stat-box">
+          <div id="stat-checkins" class="stat-value">0</div>
+          <div class="stat-label">Check-ins Logged</div>
+        </div>
+        <div class="stat-box">
+          <div id="stat-working-pct" class="stat-value">--%</div>
+          <div class="stat-label">Working %</div>
+        </div>
+      </div>
+
+      <!-- Live Timeline Strip -->
+      <div class="card timeline-section">
+        <div class="timeline-header">
+          <h3 class="card-title">Live Day Timeline</h3>
+          <span class="timer-subtext" id="timeline-intervals-count">0 logged</span>
+        </div>
+        
+        <div id="active-timeline-bar" class="timeline-bar">
+          <div class="timeline-empty">No check-ins logged yet</div>
+        </div>
+
+        <div class="timeline-legend">
+          <div class="legend-item"><span class="legend-dot working"></span> At desk, working</div>
+          <div class="legend-item"><span class="legend-dot not_working"></span> At desk, not working</div>
+          <div class="legend-item"><span class="legend-dot away"></span> Away / not engaging</div>
+          <div class="legend-item"><span class="legend-dot break"></span> Intentional break</div>
+        </div>
+      </div>
+
+      <!-- Split Slot Toast (shown right after logging if slot has 1 entry) -->
+      <div id="split-slot-toast" class="split-toast" style="display: none;">
+        <div class="split-toast-info">
+          <span class="split-toast-dot" id="split-toast-dot"></span>
+          <span id="split-toast-label">Logged: At desk, working</span>
+        </div>
+        <div class="split-toast-actions">
+          <button id="btn-add-split" class="btn btn-sm btn-primary">+ Add another for this slot</button>
+          <button id="btn-dismiss-split" class="icon-btn btn-sm" title="Dismiss">&times;</button>
+        </div>
+      </div>
+
+      <!-- Actions -->
+      <div style="display: flex; gap: 12px; justify-content: space-between;">
+        <button id="btn-manual-checkin" class="btn" title="Log a check-in right now without waiting for the timer">
+          Check-in Now
+        </button>
+        <button id="btn-end-day" class="btn btn-danger">
+          End Session
+        </button>
+      </div>
+    </main>
+
+    <!-- Modal: Check-in Prompt -->
+    <div id="modal-checkin" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="modal-checkin-title">
+      <div class="modal-card modal-card-wide">
+        <div class="modal-header">
+          <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;">
+            <div>
+              <h2 id="modal-checkin-title" class="modal-title">Where were you?</h2>
+              <div id="modal-checkin-time" class="modal-subtitle">Check-in at --:--</div>
+            </div>
+            <div id="aw-status-pill" class="aw-status-badge">
+              <span class="status-indicator-dot" id="aw-status-dot"></span>
+              <span id="aw-status-text">ActivityWatch</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- VIEW A: ActivityWatch Informed View (when AW data is available) -->
+        <div id="aw-checkin-view" style="display: none;">
+          <div class="aw-list-intro">
+            <span>Factual activity from ActivityWatch since last check-in. Tap to tag each item:</span>
+          </div>
+
+          <div id="aw-activities-list" class="aw-activities-container">
+            <!-- Dynamically populated activity rows with per-item tagger and note -->
+          </div>
+
+          <div class="aw-view-actions">
+            <button id="btn-add-manual-activity" class="icon-btn btn-sm" type="button">
+              + Add untracked activity
+            </button>
+            <button id="btn-switch-to-manual" class="btn-link" type="button">
+              Use manual category picker instead
+            </button>
+          </div>
+        </div>
+
+        <!-- VIEW B: Manual Category Picker (fallback or user choice) -->
+        <div id="manual-checkin-view">
+          <div id="aw-offline-banner" class="aw-offline-notice" style="display: none;">
+            ActivityWatch not reachable. Using manual category selection.
+          </div>
+
+          <div class="checkin-grid">
+            <button class="category-choice-btn" data-category="working" data-key="1">
+              <div class="category-btn-content">
+                <span class="category-indicator working"></span>
+                <span class="category-choice-title">At desk, working</span>
+              </div>
+              <span class="category-shortcut">Key 1</span>
+            </button>
+
+            <button class="category-choice-btn" data-category="not_working" data-key="2">
+              <div class="category-btn-content">
+                <span class="category-indicator not_working"></span>
+                <span class="category-choice-title">At desk, not working</span>
+              </div>
+              <span class="category-shortcut">Key 2</span>
+            </button>
+
+            <button class="category-choice-btn" data-category="away" data-key="3">
+              <div class="category-btn-content">
+                <span class="category-indicator away"></span>
+                <span class="category-choice-title">Away from desk / not engaging</span>
+              </div>
+              <span class="category-shortcut">Key 3</span>
+            </button>
+
+            <button class="category-choice-btn" data-category="break" data-key="4">
+              <div class="category-btn-content">
+                <span class="category-indicator break"></span>
+                <span class="category-choice-title">Intentional break</span>
+              </div>
+              <span class="category-shortcut">Key 4</span>
+            </button>
+          </div>
+
+          <!-- Optional Note Input -->
+          <div class="note-input-container" style="margin-top: 10px;">
+            <input 
+              type="text" 
+              id="checkin-note-input" 
+              class="note-input" 
+              placeholder="Optional note (e.g. solving a doubt about X)..." 
+              maxlength="160"
+              autocomplete="off"
+            />
+          </div>
+
+          <div id="manual-switch-back-container" style="display: none; margin-top: 8px;">
+            <button id="btn-switch-to-aw" class="btn-link" type="button">
+              &larr; Switch back to ActivityWatch items
+            </button>
+          </div>
+        </div>
+
+        <!-- Shared Modal Footer -->
+        <div class="modal-actions-row">
+          <button id="btn-snooze" class="btn btn-sm" title="Postpone this check-in by 5 minutes (max 2 times)">
+            Snooze 5m <span id="snooze-count-badge">(0/2)</span>
+          </button>
+          <div style="display: flex; gap: 8px; align-items: center;">
+            <button id="btn-submit-aw-checkin" class="btn btn-sm btn-primary" style="display: none;">
+              Save Check-in
+            </button>
+            <span id="keyboard-shortcut-hint" style="font-size: 0.78rem; color: var(--text-muted);">Press 1 - 4 on keyboard</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: End of Day Summary -->
+    <div id="modal-summary" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="modal-summary-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="modal-summary-title" class="modal-title">Day Summary</h2>
+          <div id="modal-summary-subtitle" class="modal-subtitle">Date: --</div>
+        </div>
+
+        <div class="timeline-bar" id="summary-timeline-bar" style="height: 24px;"></div>
+
+        <table class="summary-table">
+          <tbody id="summary-table-body">
+            <!-- Dynamically populated -->
+          </tbody>
+        </table>
+
+        <div class="modal-actions-row" style="margin-top: 8px;">
+          <button id="btn-summary-export-csv" class="btn btn-sm">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            Export CSV
+          </button>
+          <button id="btn-summary-close" class="btn btn-primary btn-sm">
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: Weekly Wrapped Story -->
+    <div id="modal-wrapped" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="wrapped-slide-title">
+      <div class="modal-card wrapped-card">
+        <div class="wrapped-progress-bar" id="wrapped-progress-bar">
+          <!-- 5 progress segments -->
+        </div>
+
+        <div class="wrapped-topbar">
+          <span class="wrapped-kicker" id="wrapped-kicker">WEEKLY WRAPPED</span>
+          <button id="btn-wrapped-close" class="icon-btn btn-sm" type="button" aria-label="Close Weekly Wrapped">&times;</button>
+        </div>
+
+        <div class="wrapped-stage" id="wrapped-stage">
+          <!-- Dynamic slide content -->
+        </div>
+
+        <div class="modal-actions-row wrapped-footer">
+          <button id="btn-wrapped-prev" class="btn btn-sm" type="button">Prev</button>
+          <span id="wrapped-step-label" class="timer-subtext" style="font-size: 0.8rem;">1 / 5</span>
+          <button id="btn-wrapped-next" class="btn btn-primary btn-sm" type="button">Next</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: Settings -->
+    <div id="modal-settings" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="modal-settings-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="modal-settings-title" class="modal-title">Settings</h2>
+          <div class="modal-subtitle">Default Configuration</div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="setting-default-interval">Default Check-in Interval (minutes)</label>
+          <select id="setting-default-interval" class="interval-btn" style="width: 100%; text-align: left; padding: 10px;">
+            <option value="15">15 minutes</option>
+            <option value="20">20 minutes</option>
+            <option value="25">25 minutes</option>
+            <option value="30" selected>30 minutes (recommended)</option>
+            <option value="45">45 minutes</option>
+            <option value="60">60 minutes</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Appearance Theme</label>
+          <div class="interval-options" id="setting-theme-selector" style="grid-template-columns: repeat(2, 1fr);">
+            <button type="button" class="interval-btn active" data-theme-choice="default">Default Dark</button>
+            <button type="button" class="interval-btn" data-theme-choice="flip">Flip Clock</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Notification Sound</label>
+          <div style="display: flex; gap: 8px; align-items: center;">
+            <button id="btn-test-sound" class="btn btn-sm">Test Notification Sound</button>
+            <span style="font-size: 0.8rem; color: var(--text-muted);">Custom notification audio</span>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Backup &amp; Restore History</label>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+            <button id="btn-export-backup" class="btn btn-sm" type="button">Export Backup (.json)</button>
+            <button id="btn-import-backup" class="btn btn-sm" type="button">Import Backup (.json)</button>
+            <input type="file" id="input-import-backup" accept=".json,application/json" style="display: none;">
+          </div>
+          <div id="backup-status-msg" class="timer-subtext" style="font-size: 0.78rem;">Move past days between localhost and Vercel</div>
+        </div>
+
+        <div class="modal-actions-row">
+          <span></span>
+          <button id="btn-save-settings" class="btn btn-primary btn-sm">Save & Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="db.js"></script>
+  <script src="aw-client.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
