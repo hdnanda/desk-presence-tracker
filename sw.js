@@ -1,4 +1,4 @@
-const CACHE_NAME = 'desk-presence-shell-v22';
+const CACHE_NAME = 'desk-presence-shell-v23';
 const APP_SHELL = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ const APP_SHELL = [
   './app.js',
   './db.js',
   './aw-client.js',
+  './sync-client.js',
   './manifest.json',
   './sounds/notification.wav',
   './icons/icon-192.png',

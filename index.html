@@ -287,6 +287,25 @@
       </div>
     </main>
 
+    <!-- Screen 3: Minimal Mobile Remote View (Phone Break Mode Sync) -->
+    <main id="screen-remote" class="screen remote-screen">
+      <div class="remote-card">
+        <div id="remote-status-pill" class="remote-status-pill is-idle">
+          <span id="remote-sync-dot" class="status-indicator-dot"></span>
+          <span id="remote-status-label">No Active Session</span>
+        </div>
+
+        <div id="remote-timer-hero" class="remote-timer-hero">
+          <div id="remote-timer-subtext" class="timer-subtext">Desktop Idle</div>
+          <div id="remote-timer" class="remote-timer">--:--</div>
+        </div>
+
+        <button id="btn-remote-toggle-break" class="btn btn-break remote-break-btn" type="button" disabled>
+          Waiting for Desktop Session
+        </button>
+      </div>
+    </main>
+
     <!-- Modal: Check-in Prompt -->
     <div id="modal-checkin" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="modal-checkin-title">
       <div class="modal-card modal-card-wide">
@@ -499,6 +518,27 @@
           <div id="backup-status-msg" class="timer-subtext" style="font-size: 0.78rem;">Move past days between localhost and Vercel</div>
         </div>
 
+        <div class="form-group sync-settings-section">
+          <div class="sync-settings-header">
+            <label class="form-label" style="margin: 0;">Phone &lt;-&gt; PC Break Sync (Firebase RTDB)</label>
+            <span id="setting-sync-status" class="sync-status-badge">Disconnected</span>
+          </div>
+
+          <label class="sync-toggle-row" for="setting-sync-enabled">
+            <input type="checkbox" id="setting-sync-enabled">
+            <span>Enable real-time Break Mode sync</span>
+          </label>
+
+          <input type="url" id="setting-firebase-url" class="settings-input" placeholder="Firebase RTDB URL (https://your-app-default-rtdb.firebaseio.com)" autocomplete="off">
+          <input type="password" id="setting-firebase-secret" class="settings-input" placeholder="Database Auth Secret / Token" autocomplete="off">
+          <input type="text" id="setting-sync-id" class="settings-input" placeholder="Personal Sync ID (e.g. desk-sync-1)" autocomplete="off">
+
+          <div class="sync-test-row">
+            <button id="btn-test-sync" class="btn btn-sm" type="button">Test Connection</button>
+            <span id="sync-test-feedback" class="sync-feedback"></span>
+          </div>
+        </div>
+
         <div class="modal-actions-row">
           <span></span>
           <button id="btn-save-settings" class="btn btn-primary btn-sm">Save & Close</button>
@@ -509,6 +549,7 @@
 
   <script src="db.js"></script>
   <script src="aw-client.js"></script>
+  <script src="sync-client.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

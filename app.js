@@ -58,6 +58,12 @@ class DeskTrackerApp {
     this.breakAwCheckInFlight = false;
     this.breakAwDismissedForStartedAt = null;
 
+    // Cloud Sync & Mobile Remote state
+    this.isMobileRemoteMode = false;
+    this.remoteState = null;
+    this.remoteTimerIntervalId = null;
+    this.lastSyncedUpdatedAtMs = 0;
+
     this.cacheDOMElements();
     this.bindEvents();
   }
@@ -175,6 +181,23 @@ class DeskTrackerApp {
     this.backupStatusMsg = document.getElementById('backup-status-msg');
     this.btnSaveSettings = document.getElementById('btn-save-settings');
 
+    // Cloud Sync & Mobile Remote elements
+    this.screenRemote = document.getElementById('screen-remote');
+    this.remoteStatusPill = document.getElementById('remote-status-pill');
+    this.remoteSyncDot = document.getElementById('remote-sync-dot');
+    this.remoteStatusLabel = document.getElementById('remote-status-label');
+    this.remoteTimerHero = document.getElementById('remote-timer-hero');
+    this.remoteTimerSubtext = document.getElementById('remote-timer-subtext');
+    this.remoteTimer = document.getElementById('remote-timer');
+    this.btnRemoteToggleBreak = document.getElementById('btn-remote-toggle-break');
+    this.settingSyncEnabled = document.getElementById('setting-sync-enabled');
+    this.settingFirebaseUrl = document.getElementById('setting-firebase-url');
+    this.settingFirebaseSecret = document.getElementById('setting-firebase-secret');
+    this.settingSyncId = document.getElementById('setting-sync-id');
+    this.btnTestSync = document.getElementById('btn-test-sync');
+    this.syncTestFeedback = document.getElementById('sync-test-feedback');
+    this.settingSyncStatus = document.getElementById('setting-sync-status');
+
     // Notification banner
     this.notifBanner = document.getElementById('notif-permission-banner');
     this.btnRequestNotif = document.getElementById('btn-request-notif');
@@ -192,6 +215,13 @@ class DeskTrackerApp {
     // Load saved settings
     await this.loadSettings();
 
+    // Check if running in minimal Phone Remote mode
+    this.isMobileRemoteMode = this.shouldUseRemoteMode();
+    if (this.isMobileRemoteMode) {
+      this.enterMobileRemoteMode();
+      return;
+    }
+
     // Check Notification permission
     this.checkNotificationPermission();
 
@@ -199,11 +229,14 @@ class DeskTrackerApp {
     this.refreshHeaderAwStatus();
     if (!this.awStatusIntervalId) {
       this.awStatusIntervalId = setInterval(() => {
-        if (!document.hidden) {
+        if (!document.hidden && !this.isMobileRemoteMode) {
           this.refreshHeaderAwStatus();
         }
       }, 30000);
     }
+
+    // Start real-time Break Mode SSE listener if sync is configured
+    this.startCloudSyncIfConfigured();
 
     // Check for in-progress session (Phase 2 Mid-day Resume)
     const activeSession = await window.presenceDB.getActiveSession();
@@ -413,11 +446,16 @@ class DeskTrackerApp {
   showScreen(name) {
     this.screenSetup.classList.remove('active');
     this.screenActive.classList.remove('active');
+    if (this.screenRemote) {
+      this.screenRemote.classList.remove('active');
+    }
 
     if (name === 'setup') {
       this.screenSetup.classList.add('active');
     } else if (name === 'active') {
       this.screenActive.classList.add('active');
+    } else if (name === 'remote' && this.screenRemote) {
+      this.screenRemote.classList.add('active');
     }
   }
 
@@ -447,6 +485,16 @@ class DeskTrackerApp {
         btn.classList.remove('active');
       }
     });
+
+    // Populate Cloud Sync Settings UI
+    if (window.syncClient) {
+      const syncCfg = window.syncClient.getConfig();
+      if (this.settingSyncEnabled) this.settingSyncEnabled.checked = Boolean(syncCfg.syncEnabled);
+      if (this.settingFirebaseUrl) this.settingFirebaseUrl.value = syncCfg.firebaseUrl || '';
+      if (this.settingFirebaseSecret) this.settingFirebaseSecret.value = syncCfg.firebaseSecret || '';
+      if (this.settingSyncId) this.settingSyncId.value = syncCfg.syncId || '';
+      this.updateSyncStatusBadge(window.syncClient.status);
+    }
   }
 
   applyTheme(themeName, persist = true) {
@@ -499,7 +547,350 @@ class DeskTrackerApp {
       }
     });
 
+    // Persist Cloud Sync configuration in localStorage
+    if (window.syncClient) {
+      window.syncClient.setConfig({
+        syncEnabled: this.settingSyncEnabled ? this.settingSyncEnabled.checked : false,
+        firebaseUrl: this.settingFirebaseUrl ? this.settingFirebaseUrl.value : '',
+        firebaseSecret: this.settingFirebaseSecret ? this.settingFirebaseSecret.value : '',
+        syncId: this.settingSyncId ? this.settingSyncId.value : ''
+      });
+    }
+
     this.modalSettings.classList.remove('active');
+
+    const nextRemoteMode = this.shouldUseRemoteMode();
+    if (nextRemoteMode) {
+      this.isMobileRemoteMode = true;
+      this.enterMobileRemoteMode();
+    } else if (this.isMobileRemoteMode) {
+      await this.exitMobileRemoteMode();
+    } else {
+      this.startCloudSyncIfConfigured();
+    }
+  }
+
+  // --- Cloud Sync & Phone Remote Mode ---
+
+  shouldUseRemoteMode() {
+    if (!window.syncClient || !window.syncClient.isConfigured()) return false;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('remote') === '1') return true;
+    return Boolean(window.matchMedia && window.matchMedia('(max-width: 600px)').matches);
+  }
+
+  parseTimestampMs(val) {
+    if (typeof val === 'number' && !Number.isNaN(val)) return val;
+    if (typeof val === 'string' && val.trim()) {
+      if (/^\d+$/.test(val.trim())) return parseInt(val.trim(), 10);
+      const parsed = Date.parse(val);
+      return Number.isNaN(parsed) ? null : parsed;
+    }
+    return null;
+  }
+
+  updateSyncStatusBadge(status) {
+    if (!this.settingSyncStatus) return;
+    this.settingSyncStatus.classList.remove('is-connected', 'is-connecting', 'is-error');
+    if (status === 'connected') {
+      this.settingSyncStatus.textContent = 'Connected';
+      this.settingSyncStatus.classList.add('is-connected');
+    } else if (status === 'connecting') {
+      this.settingSyncStatus.textContent = 'Connecting...';
+      this.settingSyncStatus.classList.add('is-connecting');
+    } else if (status === 'error') {
+      this.settingSyncStatus.textContent = 'Error / Retry';
+      this.settingSyncStatus.classList.add('is-error');
+    } else {
+      this.settingSyncStatus.textContent = 'Disconnected';
+    }
+  }
+
+  async testSyncConnection() {
+    if (!window.syncClient || !this.syncTestFeedback) return;
+    const draftCfg = {
+      syncEnabled: true,
+      firebaseUrl: this.settingFirebaseUrl ? this.settingFirebaseUrl.value : '',
+      firebaseSecret: this.settingFirebaseSecret ? this.settingFirebaseSecret.value : '',
+      syncId: this.settingSyncId ? this.settingSyncId.value : ''
+    };
+    this.syncTestFeedback.classList.remove('is-ok', 'is-err');
+    this.syncTestFeedback.textContent = 'Testing...';
+
+    const result = await window.syncClient.testConnection(draftCfg);
+    if (result.ok) {
+      const modeText = result.state && result.state.mode ? `mode: ${result.state.mode}` : 'node empty (ready)';
+      this.syncTestFeedback.classList.add('is-ok');
+      this.syncTestFeedback.textContent = `Connected (${modeText})`;
+    } else {
+      this.syncTestFeedback.classList.add('is-err');
+      this.syncTestFeedback.textContent = result.error || 'Connection failed';
+    }
+  }
+
+  buildSyncPayload(mode, extra = {}) {
+    const nowMs = Date.now();
+    if (!this.currentSession || mode === 'idle') {
+      return {
+        mode: 'idle',
+        sessionId: null,
+        startedAt: null,
+        breakStartedAt: null,
+        breakEndedAt: null,
+        pausedRemainingMs: null,
+        nextCheckInDue: null,
+        updatedAt: nowMs,
+        updatedBy: 'desktop',
+        ...extra
+      };
+    }
+
+    return {
+      mode,
+      sessionId: this.currentSession.sessionId || `sess_${new Date(this.currentSession.startedAt).getTime()}`,
+      startedAt: this.currentSession.startedAt,
+      breakStartedAt: this.currentSession.breakStartedAt || null,
+      breakEndedAt: null,
+      pausedRemainingMs: this.currentSession.pausedRemainingMs || null,
+      nextCheckInDue: this.currentSession.nextCheckInDue || null,
+      updatedAt: nowMs,
+      updatedBy: 'desktop',
+      ...extra
+    };
+  }
+
+  startCloudSyncIfConfigured() {
+    if (!window.syncClient) return;
+    if (!window.syncClient.isConfigured()) {
+      window.syncClient.stopListening();
+      this.updateSyncStatusBadge('disconnected');
+      return;
+    }
+
+    window.syncClient.startListening({
+      onState: (remoteState, meta) => {
+        this.handleRemoteSyncUpdate(remoteState, meta);
+      },
+      onStatusChange: (status) => {
+        this.updateSyncStatusBadge(status);
+        if (this.isMobileRemoteMode) {
+          this.renderMobileRemoteUI();
+        }
+      }
+    });
+  }
+
+  async handleRemoteSyncUpdate(remoteState) {
+    if (!remoteState || typeof remoteState !== 'object' || !remoteState.mode) return;
+
+    const remoteUpdatedAtMs = this.parseTimestampMs(remoteState.updatedAt) || 0;
+    this.remoteState = { ...remoteState };
+
+    if (this.isMobileRemoteMode) {
+      this.renderMobileRemoteUI();
+      return;
+    }
+
+    // Desktop is single source of truth; ignore our own echo updates
+    if (remoteState.updatedBy === 'desktop') return;
+
+    const minKnownTs = Math.max(
+      this.lastSyncedUpdatedAtMs || 0,
+      (this.currentSession && this.currentSession.syncUpdatedAt) || 0
+    );
+    if (remoteUpdatedAtMs > 0 && remoteUpdatedAtMs <= minKnownTs) {
+      return;
+    }
+    if (remoteUpdatedAtMs > 0) {
+      this.lastSyncedUpdatedAtMs = remoteUpdatedAtMs;
+    }
+
+    if (!this.currentSession) return;
+
+    if (remoteState.mode === 'break' && !this.currentSession.onBreak) {
+      await this.startBreakMode({
+        remoteBreakStartedAt: remoteState.breakStartedAt,
+        remoteUpdatedAt: remoteUpdatedAtMs,
+        skipSyncPush: true
+      });
+    } else if (remoteState.mode === 'working' && this.currentSession.onBreak) {
+      await this.endBreakMode({
+        remoteBreakEndedAt: remoteState.breakEndedAt,
+        remoteBreakStartedAt: remoteState.breakStartedAt,
+        remoteUpdatedAt: remoteUpdatedAtMs,
+        skipSyncPush: true
+      });
+    }
+  }
+
+  enterMobileRemoteMode() {
+    document.body.classList.add('mobile-remote-mode');
+    if (this.timerIntervalId) {
+      clearInterval(this.timerIntervalId);
+      this.timerIntervalId = null;
+    }
+    this.stopTitleFlash();
+    [this.modalCheckin, this.modalSummary, this.modalWrapped].forEach((m) => {
+      if (m) m.classList.remove('active');
+    });
+
+    this.showScreen('remote');
+    this.startCloudSyncIfConfigured();
+
+    if (window.syncClient && window.syncClient.isConfigured()) {
+      window.syncClient.fetchState().then((state) => {
+        if (state && typeof state === 'object') {
+          this.remoteState = { ...state };
+          this.renderMobileRemoteUI();
+        }
+      }).catch(() => {});
+    }
+
+    this.renderMobileRemoteUI();
+    this.startRemoteTimerLoop();
+  }
+
+  async exitMobileRemoteMode() {
+    this.isMobileRemoteMode = false;
+    document.body.classList.remove('mobile-remote-mode');
+    if (this.remoteTimerIntervalId) {
+      clearInterval(this.remoteTimerIntervalId);
+      this.remoteTimerIntervalId = null;
+    }
+    this.startCloudSyncIfConfigured();
+    const activeSession = await window.presenceDB.getActiveSession();
+    if (activeSession) {
+      this.resumeSession(activeSession);
+    } else {
+      this.showScreen('setup');
+      await this.renderHistoryList();
+    }
+  }
+
+  updateRemoteTimerDisplay() {
+    if (!this.isMobileRemoteMode || !this.remoteTimer) return;
+    const state = this.remoteState;
+    if (!state || state.mode === 'idle') {
+      this.remoteTimer.textContent = '--:--';
+      return;
+    }
+
+    const now = Date.now();
+    if (state.mode === 'break') {
+      const startMs = this.parseTimestampMs(state.breakStartedAt) || now;
+      const secs = Math.max(0, Math.floor((now - startMs) / 1000));
+      const mins = Math.floor(secs / 60);
+      const remSecs = secs % 60;
+      this.remoteTimer.textContent = `${mins.toString().padStart(2, '0')}:${remSecs.toString().padStart(2, '0')}`;
+      return;
+    }
+
+    if (state.mode === 'working') {
+      const dueMs = this.parseTimestampMs(state.nextCheckInDue);
+      if (dueMs && dueMs > now) {
+        const totalSecs = Math.ceil((dueMs - now) / 1000);
+        const mins = Math.floor(totalSecs / 60);
+        const secs = totalSecs % 60;
+        this.remoteTimer.textContent = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+      } else {
+        const startedMs = this.parseTimestampMs(state.startedAt) || now;
+        const elapsedSecs = Math.max(0, Math.floor((now - startedMs) / 1000));
+        const mins = Math.floor(elapsedSecs / 60);
+        const secs = elapsedSecs % 60;
+        this.remoteTimer.textContent = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+      }
+    }
+  }
+
+  startRemoteTimerLoop() {
+    if (this.remoteTimerIntervalId) clearInterval(this.remoteTimerIntervalId);
+    this.updateRemoteTimerDisplay();
+    this.remoteTimerIntervalId = setInterval(() => this.updateRemoteTimerDisplay(), 1000);
+  }
+
+  renderMobileRemoteUI() {
+    if (!this.screenRemote) return;
+    const state = this.remoteState;
+    const mode = state && state.mode ? state.mode : 'idle';
+
+    if (this.remoteStatusPill) {
+      this.remoteStatusPill.classList.remove('is-working', 'is-break', 'is-idle');
+      if (mode === 'working') this.remoteStatusPill.classList.add('is-working');
+      else if (mode === 'break') this.remoteStatusPill.classList.add('is-break');
+      else this.remoteStatusPill.classList.add('is-idle');
+    }
+
+    if (this.remoteStatusLabel) {
+      if (mode === 'working') this.remoteStatusLabel.textContent = 'Working';
+      else if (mode === 'break') this.remoteStatusLabel.textContent = 'On Break';
+      else this.remoteStatusLabel.textContent = 'No Active Session';
+    }
+
+    if (this.remoteTimerHero) {
+      this.remoteTimerHero.classList.toggle('is-on-break', mode === 'break');
+    }
+
+    if (this.remoteTimerSubtext) {
+      if (mode === 'break') this.remoteTimerSubtext.textContent = 'On Break';
+      else if (mode === 'working') {
+        const dueMs = this.parseTimestampMs(state && state.nextCheckInDue);
+        this.remoteTimerSubtext.textContent = (dueMs && dueMs > Date.now()) ? 'Next Check-in In' : 'Session Elapsed';
+      } else {
+        this.remoteTimerSubtext.textContent = 'Desktop Idle';
+      }
+    }
+
+    if (this.btnRemoteToggleBreak) {
+      if (mode === 'working') {
+        this.btnRemoteToggleBreak.disabled = false;
+        this.btnRemoteToggleBreak.textContent = 'Take Break';
+        this.btnRemoteToggleBreak.classList.remove('is-active');
+      } else if (mode === 'break') {
+        this.btnRemoteToggleBreak.disabled = false;
+        this.btnRemoteToggleBreak.textContent = 'Back at Desk';
+        this.btnRemoteToggleBreak.classList.add('is-active');
+      } else {
+        this.btnRemoteToggleBreak.disabled = true;
+        this.btnRemoteToggleBreak.textContent = 'Waiting for Desktop Session';
+        this.btnRemoteToggleBreak.classList.remove('is-active');
+      }
+    }
+
+    this.updateRemoteTimerDisplay();
+  }
+
+  async handleRemoteToggleBreak() {
+    if (!window.syncClient || !this.remoteState) return;
+    const mode = this.remoteState.mode;
+    if (mode !== 'working' && mode !== 'break') return;
+
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    let patch;
+
+    if (mode === 'working') {
+      const dueMs = this.parseTimestampMs(this.remoteState.nextCheckInDue);
+      const pausedRemainingMs = dueMs ? Math.max(0, dueMs - nowMs) : (this.remoteState.pausedRemainingMs || null);
+      patch = {
+        mode: 'break',
+        breakStartedAt: nowIso,
+        breakEndedAt: null,
+        pausedRemainingMs,
+        updatedAt: nowMs,
+        updatedBy: 'mobile-web'
+      };
+    } else {
+      patch = {
+        mode: 'working',
+        breakEndedAt: nowIso,
+        updatedAt: nowMs,
+        updatedBy: 'mobile-web'
+      };
+    }
+
+    this.remoteState = { ...this.remoteState, ...patch };
+    this.renderMobileRemoteUI();
+    await window.syncClient.pushState(patch);
   }
 
   // --- Session Lifecycle ---
@@ -507,24 +898,34 @@ class DeskTrackerApp {
   async startNewSession() {
     this.unlockAudioContext();
     const now = new Date();
+    const nowMs = now.getTime();
     const dateStr = now.toISOString().slice(0, 10);
     const intervalMs = this.selectedIntervalMinutes * 60 * 1000;
 
     this.currentSession = {
+      sessionId: `sess_${nowMs}`,
       date: dateStr,
       interval: this.selectedIntervalMinutes,
       startedAt: now.toISOString(),
       log: [],
-      nextCheckInDue: now.getTime() + intervalMs,
-      snoozeCount: 0
+      nextCheckInDue: nowMs + intervalMs,
+      snoozeCount: 0,
+      syncUpdatedAt: nowMs
     };
+    this.lastSyncedUpdatedAtMs = nowMs;
 
     await window.presenceDB.saveActiveSession(this.currentSession);
+    if (window.syncClient && window.syncClient.isConfigured()) {
+      window.syncClient.pushState(this.buildSyncPayload('working', { updatedAt: nowMs }));
+    }
     this.enterActiveSession();
   }
 
   resumeSession(sessionData) {
     this.currentSession = sessionData;
+    if (!this.currentSession.sessionId) {
+      this.currentSession.sessionId = `sess_${new Date(this.currentSession.startedAt).getTime()}`;
+    }
     this.selectedIntervalMinutes = sessionData.interval || 30;
     this.enterActiveSession();
   }
@@ -572,17 +973,22 @@ class DeskTrackerApp {
     }
   }
 
-  async startBreakMode() {
+  async startBreakMode(options = {}) {
     if (!this.currentSession || this.currentSession.onBreak) return;
     const nowMs = Date.now();
+    const breakStartMs = (options.remoteBreakStartedAt && this.parseTimestampMs(options.remoteBreakStartedAt)) || nowMs;
     const intervalMs = (this.currentSession.interval || this.selectedIntervalMinutes || 30) * 60 * 1000;
     const remaining = this.currentSession.nextCheckInDue
       ? Math.max(0, this.currentSession.nextCheckInDue - nowMs)
       : intervalMs;
 
     this.currentSession.onBreak = true;
-    this.currentSession.breakStartedAt = new Date(nowMs).toISOString();
+    this.currentSession.breakStartedAt = new Date(breakStartMs).toISOString();
     this.currentSession.pausedRemainingMs = remaining > 0 ? remaining : intervalMs;
+    this.currentSession.syncUpdatedAt = Math.max(nowMs, this.parseTimestampMs(options.remoteUpdatedAt) || 0);
+    if (!options.skipSyncPush) {
+      this.lastSyncedUpdatedAtMs = this.currentSession.syncUpdatedAt;
+    }
     this.lastBreakAwCheckAt = 0;
     this.breakAwDismissedForStartedAt = null;
 
@@ -593,23 +999,30 @@ class DeskTrackerApp {
 
     await window.presenceDB.saveActiveSession(this.currentSession);
     this.updateBreakModeUI();
-    this.updateCountdownDisplay('00', '00');
+
+    const breakElapsedSecs = Math.max(0, Math.floor((nowMs - breakStartMs) / 1000));
+    const mins = Math.floor(breakElapsedSecs / 60);
+    const secs = breakElapsedSecs % 60;
+    this.updateCountdownDisplay(mins.toString().padStart(2, '0'), secs.toString().padStart(2, '0'));
+
+    if (!options.skipSyncPush && window.syncClient && window.syncClient.isConfigured()) {
+      window.syncClient.pushState(this.buildSyncPayload('break', { updatedAt: this.currentSession.syncUpdatedAt }));
+    }
   }
 
-  finalizeBreakLogEntry(nowMs = Date.now()) {
+  finalizeBreakLogEntry(endMs = Date.now(), options = {}) {
     if (!this.currentSession || !this.currentSession.onBreak) {
       return { breakDurationSec: 0, restoredRemaining: null };
     }
-    const breakStartMs = this.currentSession.breakStartedAt
-      ? new Date(this.currentSession.breakStartedAt).getTime()
-      : nowMs;
-    const safeStartMs = Number.isNaN(breakStartMs) ? nowMs : breakStartMs;
-    const breakDurationSec = Math.max(0, Math.round((nowMs - safeStartMs) / 1000));
+    const rawStart = this.currentSession.breakStartedAt || options.remoteBreakStartedAt;
+    const breakStartMs = rawStart ? this.parseTimestampMs(rawStart) : endMs;
+    const safeStartMs = (breakStartMs !== null && !Number.isNaN(breakStartMs)) ? breakStartMs : endMs;
+    const breakDurationSec = Math.max(0, Math.round((endMs - safeStartMs) / 1000));
 
     if (breakDurationSec >= 10) {
       this.currentSession.log.push({
         state: 'break',
-        at: new Date(nowMs).toISOString(),
+        at: new Date(endMs).toISOString(),
         app: 'Intentional Break',
         durationSec: breakDurationSec
       });
@@ -623,21 +1036,35 @@ class DeskTrackerApp {
     return { breakDurationSec, restoredRemaining };
   }
 
-  async endBreakMode() {
+  async endBreakMode(options = {}) {
     if (!this.currentSession || !this.currentSession.onBreak) return;
-    const nowMs = Date.now();
-    const { restoredRemaining } = this.finalizeBreakLogEntry(nowMs);
+    const wallNowMs = Date.now();
+    const breakEndMs = (options.remoteBreakEndedAt && this.parseTimestampMs(options.remoteBreakEndedAt)) || wallNowMs;
+    const { restoredRemaining } = this.finalizeBreakLogEntry(breakEndMs, options);
     const intervalMs = (this.currentSession.interval || this.selectedIntervalMinutes || 30) * 60 * 1000;
-    this.currentSession.nextCheckInDue = nowMs + (restoredRemaining || intervalMs);
+    this.currentSession.nextCheckInDue = wallNowMs + (restoredRemaining || intervalMs);
+    this.currentSession.syncUpdatedAt = Math.max(wallNowMs, this.parseTimestampMs(options.remoteUpdatedAt) || 0);
+    if (!options.skipSyncPush) {
+      this.lastSyncedUpdatedAtMs = this.currentSession.syncUpdatedAt;
+    }
 
     await window.presenceDB.saveActiveSession(this.currentSession);
     this.updateBreakModeUI();
     this.updateStatsAndTimeline();
 
-    const totalSecs = Math.ceil((this.currentSession.nextCheckInDue - nowMs) / 1000);
+    const totalSecs = Math.ceil((this.currentSession.nextCheckInDue - wallNowMs) / 1000);
     const mins = Math.floor(Math.max(0, totalSecs) / 60);
     const secs = Math.max(0, totalSecs) % 60;
     this.updateCountdownDisplay(mins.toString().padStart(2, '0'), secs.toString().padStart(2, '0'));
+
+    if (!options.skipSyncPush && window.syncClient && window.syncClient.isConfigured()) {
+      window.syncClient.pushState(this.buildSyncPayload('working', {
+        breakStartedAt: null,
+        breakEndedAt: new Date(breakEndMs).toISOString(),
+        pausedRemainingMs: null,
+        updatedAt: this.currentSession.syncUpdatedAt
+      }));
+    }
   }
 
   async checkAwBreakSafetyNet(breakStartMs, nowMs) {
@@ -1218,6 +1645,11 @@ class DeskTrackerApp {
 
     this.currentSession = null;
     this.updateBreakModeUI();
+    this.lastSyncedUpdatedAtMs = nowMs;
+
+    if (window.syncClient && window.syncClient.isConfigured()) {
+      window.syncClient.pushState(this.buildSyncPayload('idle', { updatedAt: nowMs }));
+    }
   }
 
   showSummaryModal(dayRecord) {
@@ -2216,6 +2648,18 @@ class DeskTrackerApp {
     this.btnSaveSettings.addEventListener('click', () => {
       this.saveSettings();
     });
+
+    if (this.btnTestSync) {
+      this.btnTestSync.addEventListener('click', () => {
+        this.testSyncConnection();
+      });
+    }
+
+    if (this.btnRemoteToggleBreak) {
+      this.btnRemoteToggleBreak.addEventListener('click', () => {
+        this.handleRemoteToggleBreak();
+      });
+    }
 
     if (this.btnExportBackup) {
       this.btnExportBackup.addEventListener('click', () => {
