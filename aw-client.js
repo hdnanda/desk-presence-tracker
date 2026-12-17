@@ -700,6 +700,82 @@ class AWClient {
   }
 
   /**
+   * Checks whether ActivityWatch has detected continuous not-afk activity
+   * of at least minContinuousSec while the user is on break.
+   */
+  async getBreakReturnActivity(breakStartedAtMs, minContinuousSec = 120) {
+    if (!this.isAvailable || !this.activeBase) {
+      return { detected: false, activeSec: 0 };
+    }
+    if (!this.afkBucketId) {
+      await this.discoverBuckets();
+    }
+    if (!this.afkBucketId) {
+      return { detected: false, activeSec: 0 };
+    }
+
+    const nowMs = Date.now();
+    if (!breakStartedAtMs || nowMs <= breakStartedAtMs) {
+      return { detected: false, activeSec: 0 };
+    }
+
+    try {
+      const startIso = encodeURIComponent(new Date(breakStartedAtMs).toISOString());
+      const endIso = encodeURIComponent(new Date(nowMs).toISOString());
+      const url = `${this.activeBase}/buckets/${encodeURIComponent(this.afkBucketId)}/events?start=${startIso}&end=${endIso}&limit=100`;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 1500);
+      const res = await fetch(url, { signal: controller.signal });
+      clearTimeout(timeoutId);
+      if (!res.ok) return { detected: false, activeSec: 0 };
+
+      const rawEvents = await res.json();
+      if (!Array.isArray(rawEvents) || rawEvents.length === 0) {
+        return { detected: false, activeSec: 0 };
+      }
+
+      const sorted = rawEvents
+        .map((ev) => {
+          const evStart = new Date(ev.timestamp).getTime();
+          const durSec = typeof ev.duration === 'number' ? ev.duration : 0;
+          const evEnd = evStart + durSec * 1000;
+          return {
+            status: ev.data && ev.data.status,
+            startMs: Math.max(evStart, breakStartedAtMs),
+            endMs: Math.min(evEnd, nowMs)
+          };
+        })
+        .filter((ev) => !Number.isNaN(ev.startMs) && ev.endMs > ev.startMs)
+        .sort((a, b) => a.startMs - b.startMs);
+
+      if (sorted.length === 0) {
+        return { detected: false, activeSec: 0 };
+      }
+
+      // Walk backwards from the latest event while status === 'not-afk' is continuous
+      let continuousMs = 0;
+      let chainStartMs = null;
+      for (let i = sorted.length - 1; i >= 0; i--) {
+        const ev = sorted[i];
+        if (ev.status !== 'not-afk') break;
+        if (chainStartMs !== null && (chainStartMs - ev.endMs) > 5000) {
+          break;
+        }
+        continuousMs += (ev.endMs - ev.startMs);
+        chainStartMs = ev.startMs;
+      }
+
+      const activeSec = Math.round(continuousMs / 1000);
+      return {
+        detected: activeSec >= minContinuousSec,
+        activeSec
+      };
+    } catch (e) {
+      return { detected: false, activeSec: 0 };
+    }
+  }
+
+  /**
    * Formats seconds into clean short string: e.g. "12m", "45s", "1h 05m"
    */
   formatDuration(seconds) {

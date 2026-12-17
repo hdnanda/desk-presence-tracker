@@ -54,6 +54,9 @@ class DeskTrackerApp {
     // ActivityWatch state (Phase 5)
     this.currentAwActivities = [];
     this.isAwViewActive = false;
+    this.lastBreakAwCheckAt = 0;
+    this.breakAwCheckInFlight = false;
+    this.breakAwDismissedForStartedAt = null;
 
     this.cacheDOMElements();
     this.bindEvents();
@@ -97,6 +100,8 @@ class DeskTrackerApp {
     this.btnWrappedClose = document.getElementById('btn-wrapped-close');
 
     // Active session screen elements
+    this.timerHero = document.getElementById('timer-hero');
+    this.timerHeroSubtext = document.getElementById('timer-hero-subtext');
     this.timerCountdown = document.getElementById('timer-countdown');
     this.flipMin = document.getElementById('flip-min');
     this.flipSec = document.getElementById('flip-sec');
@@ -109,7 +114,12 @@ class DeskTrackerApp {
     this.activeTimelineBar = document.getElementById('active-timeline-bar');
     this.timelineIntervalsCount = document.getElementById('timeline-intervals-count');
     this.btnManualCheckin = document.getElementById('btn-manual-checkin');
+    this.btnToggleBreak = document.getElementById('btn-toggle-break');
     this.btnEndDay = document.getElementById('btn-end-day');
+    this.awBreakBanner = document.getElementById('aw-break-banner');
+    this.awBreakBannerDetail = document.getElementById('aw-break-banner-detail');
+    this.btnAwEndBreak = document.getElementById('btn-aw-end-break');
+    this.btnAwDismissBreak = document.getElementById('btn-aw-dismiss-break');
 
     // Check-in modal elements
     this.modalCheckinTitle = document.getElementById('modal-checkin-title');
@@ -526,12 +536,129 @@ class DeskTrackerApp {
     const timeStr = startDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     this.sessionStartedLabel.textContent = `Session started today at ${timeStr} (${this.currentSession.interval}m intervals)`;
 
+    this.updateBreakModeUI();
     this.updateStatsAndTimeline();
     this.startTimerLoop();
 
-    // Check if check-in is already due or overdue
-    if (Date.now() >= this.currentSession.nextCheckInDue) {
+    // Check if check-in is already due or overdue (suppressed while on break)
+    if (!this.currentSession.onBreak && Date.now() >= this.currentSession.nextCheckInDue) {
       this.triggerCheckInPrompt();
+    }
+  }
+
+  updateBreakModeUI() {
+    const isOnBreak = Boolean(this.currentSession && this.currentSession.onBreak);
+    if (this.timerHero) {
+      this.timerHero.classList.toggle('is-on-break', isOnBreak);
+    }
+    if (this.timerHeroSubtext) {
+      this.timerHeroSubtext.textContent = isOnBreak ? 'On Break' : 'Next Check-in In';
+    }
+    if (this.btnToggleBreak) {
+      this.btnToggleBreak.textContent = isOnBreak ? 'Back at Desk' : 'Take Break';
+      this.btnToggleBreak.classList.toggle('is-active', isOnBreak);
+    }
+    if (!isOnBreak && this.awBreakBanner) {
+      this.awBreakBanner.style.display = 'none';
+    }
+  }
+
+  async toggleBreakMode() {
+    if (!this.currentSession) return;
+    if (this.currentSession.onBreak) {
+      await this.endBreakMode();
+    } else {
+      await this.startBreakMode();
+    }
+  }
+
+  async startBreakMode() {
+    if (!this.currentSession || this.currentSession.onBreak) return;
+    const nowMs = Date.now();
+    const intervalMs = (this.currentSession.interval || this.selectedIntervalMinutes || 30) * 60 * 1000;
+    const remaining = this.currentSession.nextCheckInDue
+      ? Math.max(0, this.currentSession.nextCheckInDue - nowMs)
+      : intervalMs;
+
+    this.currentSession.onBreak = true;
+    this.currentSession.breakStartedAt = new Date(nowMs).toISOString();
+    this.currentSession.pausedRemainingMs = remaining > 0 ? remaining : intervalMs;
+    this.lastBreakAwCheckAt = 0;
+    this.breakAwDismissedForStartedAt = null;
+
+    if (this.modalCheckin && this.modalCheckin.classList.contains('active')) {
+      this.modalCheckin.classList.remove('active');
+    }
+    this.stopTitleFlash();
+
+    await window.presenceDB.saveActiveSession(this.currentSession);
+    this.updateBreakModeUI();
+    this.updateCountdownDisplay('00', '00');
+  }
+
+  finalizeBreakLogEntry(nowMs = Date.now()) {
+    if (!this.currentSession || !this.currentSession.onBreak) {
+      return { breakDurationSec: 0, restoredRemaining: null };
+    }
+    const breakStartMs = this.currentSession.breakStartedAt
+      ? new Date(this.currentSession.breakStartedAt).getTime()
+      : nowMs;
+    const safeStartMs = Number.isNaN(breakStartMs) ? nowMs : breakStartMs;
+    const breakDurationSec = Math.max(0, Math.round((nowMs - safeStartMs) / 1000));
+
+    if (breakDurationSec >= 10) {
+      this.currentSession.log.push({
+        state: 'break',
+        at: new Date(nowMs).toISOString(),
+        app: 'Intentional Break',
+        durationSec: breakDurationSec
+      });
+    }
+
+    const restoredRemaining = this.currentSession.pausedRemainingMs;
+    delete this.currentSession.onBreak;
+    delete this.currentSession.breakStartedAt;
+    delete this.currentSession.pausedRemainingMs;
+
+    return { breakDurationSec, restoredRemaining };
+  }
+
+  async endBreakMode() {
+    if (!this.currentSession || !this.currentSession.onBreak) return;
+    const nowMs = Date.now();
+    const { restoredRemaining } = this.finalizeBreakLogEntry(nowMs);
+    const intervalMs = (this.currentSession.interval || this.selectedIntervalMinutes || 30) * 60 * 1000;
+    this.currentSession.nextCheckInDue = nowMs + (restoredRemaining || intervalMs);
+
+    await window.presenceDB.saveActiveSession(this.currentSession);
+    this.updateBreakModeUI();
+    this.updateStatsAndTimeline();
+
+    const totalSecs = Math.ceil((this.currentSession.nextCheckInDue - nowMs) / 1000);
+    const mins = Math.floor(Math.max(0, totalSecs) / 60);
+    const secs = Math.max(0, totalSecs) % 60;
+    this.updateCountdownDisplay(mins.toString().padStart(2, '0'), secs.toString().padStart(2, '0'));
+  }
+
+  async checkAwBreakSafetyNet(breakStartMs, nowMs) {
+    if (this.breakAwCheckInFlight || !this.currentSession || !this.currentSession.onBreak) return;
+    if (this.breakAwDismissedForStartedAt === this.currentSession.breakStartedAt) return;
+    if (nowMs - this.lastBreakAwCheckAt < 20000) return;
+    if (!window.awClient || !window.awClient.isAvailable || !this.awBreakBanner) return;
+
+    this.lastBreakAwCheckAt = nowMs;
+    this.breakAwCheckInFlight = true;
+    try {
+      const result = await window.awClient.getBreakReturnActivity(breakStartMs, 120);
+      if (result.detected && this.currentSession && this.currentSession.onBreak) {
+        if (this.awBreakBannerDetail) {
+          const durText = window.awClient.formatDuration(result.activeSec);
+          this.awBreakBannerDetail.textContent = `ActivityWatch detected ${durText} of continuous activity at your desk.`;
+        }
+        this.awBreakBanner.style.display = 'flex';
+      }
+    } finally {
+      this.breakAwCheckInFlight = false;
     }
   }
 
@@ -544,6 +671,22 @@ class DeskTrackerApp {
       const now = Date.now();
       const elapsedMs = Math.max(0, now - new Date(this.currentSession.startedAt).getTime());
       this.statElapsed.textContent = this.formatDuration(elapsedMs);
+
+      if (this.currentSession.onBreak) {
+        const breakStartMs = this.currentSession.breakStartedAt
+          ? new Date(this.currentSession.breakStartedAt).getTime()
+          : now;
+        const safeBreakStart = Number.isNaN(breakStartMs) ? now : breakStartMs;
+        const breakElapsedSecs = Math.max(0, Math.floor((now - safeBreakStart) / 1000));
+        const mins = Math.floor(breakElapsedSecs / 60);
+        const secs = breakElapsedSecs % 60;
+        this.updateCountdownDisplay(mins.toString().padStart(2, '0'), secs.toString().padStart(2, '0'));
+
+        if (breakElapsedSecs >= 120) {
+          this.checkAwBreakSafetyNet(safeBreakStart, now);
+        }
+        return;
+      }
 
       const msRemaining = this.currentSession.nextCheckInDue - now;
       if (msRemaining <= 0) {
@@ -1050,7 +1193,12 @@ class DeskTrackerApp {
     if (this.timerIntervalId) clearInterval(this.timerIntervalId);
     this.stopTitleFlash();
 
-    const endedAt = new Date().toISOString();
+    const nowMs = Date.now();
+    if (this.currentSession.onBreak) {
+      this.finalizeBreakLogEntry(nowMs);
+    }
+
+    const endedAt = new Date(nowMs).toISOString();
     const dayRecord = {
       date: this.currentSession.date,
       interval: this.currentSession.interval,
@@ -1069,6 +1217,7 @@ class DeskTrackerApp {
     this.showSummaryModal(mergedDay || dayRecord);
 
     this.currentSession = null;
+    this.updateBreakModeUI();
   }
 
   showSummaryModal(dayRecord) {
@@ -1895,6 +2044,28 @@ class DeskTrackerApp {
     this.btnManualCheckin.addEventListener('click', () => {
       this.triggerCheckInPrompt();
     });
+
+    // Break mode toggle & AW safety-net banner
+    if (this.btnToggleBreak) {
+      this.btnToggleBreak.addEventListener('click', () => {
+        this.toggleBreakMode();
+      });
+    }
+    if (this.btnAwEndBreak) {
+      this.btnAwEndBreak.addEventListener('click', () => {
+        this.endBreakMode();
+      });
+    }
+    if (this.btnAwDismissBreak) {
+      this.btnAwDismissBreak.addEventListener('click', () => {
+        if (this.currentSession) {
+          this.breakAwDismissedForStartedAt = this.currentSession.breakStartedAt || null;
+        }
+        if (this.awBreakBanner) {
+          this.awBreakBanner.style.display = 'none';
+        }
+      });
+    }
 
     // End session
     this.btnEndDay.addEventListener('click', () => {

@@ -244,6 +244,108 @@ button, input, select, textarea {
   border-color: #f85149;
 }
 
+.btn-break {
+  background: var(--cat-break-bg);
+  border-color: var(--cat-break-border);
+  color: var(--cat-break);
+}
+
+.btn-break:hover {
+  background: rgba(188, 140, 255, 0.25);
+  border-color: var(--cat-break);
+}
+
+.btn-break.is-active {
+  background: var(--cat-break);
+  border-color: var(--cat-break);
+  color: #0d1117;
+  font-weight: 600;
+}
+
+.btn-break.is-active:hover {
+  background: #cba6ff;
+  border-color: #cba6ff;
+}
+
+.active-actions-row {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.active-actions-left {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.aw-break-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  background: var(--cat-break-bg);
+  border: 1px solid var(--cat-break-border);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-size: 0.88rem;
+}
+
+.aw-break-banner-text {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.aw-break-banner-text strong {
+  color: var(--cat-break);
+}
+
+.aw-break-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.timer-hero.is-on-break {
+  border-color: var(--cat-break-border);
+}
+
+.timer-hero.is-on-break #timer-hero-subtext {
+  color: var(--cat-break);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.timer-hero.is-on-break .timer-countdown {
+  color: var(--cat-break);
+}
+
+.timer-hero.is-on-break .flip-card {
+  border-color: var(--cat-break-border);
+}
+
+.timer-hero.is-on-break .flip-card-tag {
+  color: var(--cat-break);
+}
+
+.timer-hero.is-on-break .flip-top .flip-digits,
+.timer-hero.is-on-break .flip-leaf-top .flip-digits {
+  color: #cba6ff;
+}
+
+.timer-hero.is-on-break .flip-bottom .flip-digits,
+.timer-hero.is-on-break .flip-leaf-bottom .flip-digits {
+  color: var(--cat-break);
+}
+
 .btn-sm {
   padding: 6px 12px;
   font-size: 0.82rem;
@@ -1250,6 +1352,10 @@ button, input, select, textarea {
   background: transparent;
   border-color: transparent;
   padding: 10px 0 6px;
+}
+
+:root[data-theme="flip"] .timer-hero.is-on-break {
+  border-color: transparent;
 }
 
 :root[data-theme="flip"] #timer-countdown {

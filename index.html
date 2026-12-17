@@ -169,14 +169,14 @@
 
     <!-- Screen 2: Active Session Screen -->
     <main id="screen-active" class="screen">
-      <div class="timer-hero">
+      <div id="timer-hero" class="timer-hero">
         <button id="btn-active-theme-toggle" class="theme-switch-btn timer-hero-theme-toggle" type="button" role="switch" aria-checked="false" title="Switch between Default Dark and Flip Clock vibe">
           <span class="theme-switch-label">Flip UI</span>
           <span class="theme-switch-track">
             <span class="theme-switch-thumb"></span>
           </span>
         </button>
-        <div class="timer-subtext">Next Check-in In</div>
+        <div id="timer-hero-subtext" class="timer-subtext">Next Check-in In</div>
         <div id="timer-countdown" class="timer-countdown">30:00</div>
         <div id="flip-clock-display" class="flip-clock-display" aria-hidden="true">
           <div class="flip-card" id="flip-card-min" data-value="30">
@@ -211,6 +211,18 @@
           </div>
         </div>
         <div class="timer-subtext" id="session-started-label">Session started at --:--</div>
+      </div>
+
+      <!-- AW Break Safety-Net Banner -->
+      <div id="aw-break-banner" class="aw-break-banner" style="display: none;" role="status">
+        <div class="aw-break-banner-text">
+          <strong>Activity detected while on break:</strong>
+          <span id="aw-break-banner-detail">You've been active at your PC for 2+ min.</span>
+        </div>
+        <div class="aw-break-banner-actions">
+          <button id="btn-aw-end-break" type="button" class="btn btn-sm btn-break is-active">Back at Desk</button>
+          <button id="btn-aw-dismiss-break" type="button" class="icon-btn btn-sm" title="Dismiss">&times;</button>
+        </div>
       </div>
 
       <div class="session-stats-row">
@@ -260,10 +272,15 @@
       </div>
 
       <!-- Actions -->
-      <div style="display: flex; gap: 12px; justify-content: space-between;">
-        <button id="btn-manual-checkin" class="btn" title="Log a check-in right now without waiting for the timer">
-          Check-in Now
-        </button>
+      <div class="active-actions-row">
+        <div class="active-actions-left">
+          <button id="btn-manual-checkin" class="btn" title="Log a check-in right now without waiting for the timer">
+            Check-in Now
+          </button>
+          <button id="btn-toggle-break" class="btn btn-break" title="Pause check-ins and track an intentional break">
+            Take Break
+          </button>
+        </div>
         <button id="btn-end-day" class="btn btn-danger">
           End Session
         </button>
