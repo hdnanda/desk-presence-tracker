@@ -217,8 +217,8 @@ class SyncClient {
           const isInitial = !this.hasReceivedInitialPut;
           this.hasReceivedInitialPut = true;
           this.applyPutToNode(payload.path || '/', payload.data);
-          if (typeof this.onStateCallback === 'function' && this.nodeState) {
-            this.onStateCallback({ ...this.nodeState }, { eventType: 'put', initial: isInitial });
+          if (typeof this.onStateCallback === 'function') {
+            this.onStateCallback(this.nodeState ? { ...this.nodeState } : null, { eventType: 'put', initial: isInitial });
           }
         } catch (err) {
           console.warn('Failed to parse SSE put payload:', err);

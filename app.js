@@ -567,6 +567,13 @@ class DeskTrackerApp {
       await this.exitMobileRemoteMode();
     } else {
       this.startCloudSyncIfConfigured();
+      if (this.currentSession && window.syncClient && window.syncClient.isConfigured()) {
+        const mode = this.currentSession.onBreak ? 'break' : 'working';
+        const nowMs = Date.now();
+        this.currentSession.syncUpdatedAt = nowMs;
+        this.lastSyncedUpdatedAtMs = nowMs;
+        window.syncClient.pushState(this.buildSyncPayload(mode, { updatedAt: nowMs }));
+      }
     }
   }
 
@@ -680,8 +687,22 @@ class DeskTrackerApp {
     });
   }
 
-  async handleRemoteSyncUpdate(remoteState) {
-    if (!remoteState || typeof remoteState !== 'object' || !remoteState.mode) return;
+  async handleRemoteSyncUpdate(remoteState, meta = {}) {
+    if (!remoteState || typeof remoteState !== 'object' || !remoteState.mode) {
+      if (this.isMobileRemoteMode) {
+        this.remoteState = null;
+        this.renderMobileRemoteUI();
+        return;
+      }
+      if (meta && meta.initial && this.currentSession && window.syncClient && window.syncClient.isConfigured()) {
+        const mode = this.currentSession.onBreak ? 'break' : 'working';
+        const nowMs = Date.now();
+        this.currentSession.syncUpdatedAt = nowMs;
+        this.lastSyncedUpdatedAtMs = nowMs;
+        window.syncClient.pushState(this.buildSyncPayload(mode, { updatedAt: nowMs }));
+      }
+      return;
+    }
 
     const remoteUpdatedAtMs = this.parseTimestampMs(remoteState.updatedAt) || 0;
     this.remoteState = { ...remoteState };
