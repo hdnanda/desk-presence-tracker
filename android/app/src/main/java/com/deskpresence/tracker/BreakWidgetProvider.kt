@@ -58,19 +58,38 @@ class BreakWidgetProvider : AppWidgetProvider() {
                 val pendingResult = goAsync()
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
-                        val result = PresenceRepository.toggleBreak(context, "phone-widget")
-                        result.onSuccess { state ->
-                            updateAllWidgets(context, state)
-                            PresenceMonitorService.startOrUpdate(context)
-                            Handler(Looper.getMainLooper()).post {
-                                val msg = if (state.mode == "break") "Break started" else "Back at Desk"
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        val wasIdle = PresenceRepository.latestState.mode == "idle"
+                        if (wasIdle) {
+                            val fetched = PresenceRepository.fetchState(config)
+                            fetched.onSuccess { freshState ->
+                                updateAllWidgets(context, freshState)
+                                if (freshState.mode == "working" || freshState.mode == "break") {
+                                    PresenceMonitorService.startOrUpdate(context)
+                                } else {
+                                    Handler(Looper.getMainLooper()).post {
+                                        Toast.makeText(context, "No active desktop session", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }.onFailure { err ->
+                                Handler(Looper.getMainLooper()).post {
+                                    Toast.makeText(context, err.message ?: "Sync failed", Toast.LENGTH_SHORT).show()
+                                }
                             }
-                        }.onFailure { err ->
-                            val latest = PresenceRepository.latestState
-                            updateAllWidgets(context, latest)
-                            Handler(Looper.getMainLooper()).post {
-                                Toast.makeText(context, err.message ?: "Sync failed", Toast.LENGTH_SHORT).show()
+                        } else {
+                            val result = PresenceRepository.toggleBreak(context, "phone-widget")
+                            result.onSuccess { state ->
+                                updateAllWidgets(context, state)
+                                PresenceMonitorService.startOrUpdate(context)
+                                Handler(Looper.getMainLooper()).post {
+                                    val msg = if (state.mode == "break") "Break started" else "Back at Desk"
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            }.onFailure { err ->
+                                val latest = PresenceRepository.latestState
+                                updateAllWidgets(context, latest)
+                                Handler(Looper.getMainLooper()).post {
+                                    Toast.makeText(context, err.message ?: "Sync failed", Toast.LENGTH_SHORT).show()
+                                }
                             }
                         }
                     } finally {
@@ -172,7 +191,7 @@ class BreakWidgetProvider : AppWidgetProvider() {
                     else -> {
                         views.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.bg_widget_dark)
                         views.setInt(R.id.widget_btn_break, "setBackgroundResource", R.drawable.bg_widget_btn_dark)
-                        views.setTextViewText(R.id.widget_btn_text, "Idle")
+                        views.setTextViewText(R.id.widget_btn_text, "Sync")
                         views.setTextColor(R.id.widget_btn_text, 0xFF8B949E.toInt())
                         views.setTextViewText(R.id.widget_tag, "NO SESSION")
                         views.setTextColor(R.id.widget_tag, 0xFF6E7681.toInt())

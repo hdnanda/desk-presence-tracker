@@ -20,8 +20,8 @@
         android:layout_height="wrap_content"
         android:layout_marginBottom="10dp"
         android:background="@drawable/bg_input_dark"
-        android:hint="Firebase RTDB URL"
-        android:inputType="textUri"
+        android:hint="Firebase RTDB URL (or full .json URL)"
+        android:inputType="textUri|textNoSuggestions"
         android:padding="11dp"
         android:textColor="#FFFFFF"
         android:textColorHint="#7D7D7D"
@@ -31,14 +31,23 @@
         android:id="@+id/et_firebase_secret"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="10dp"
+        android:layout_marginBottom="6dp"
         android:background="@drawable/bg_input_dark"
         android:hint="Auth Secret / Token"
-        android:inputType="textPassword"
+        android:inputType="textPassword|textNoSuggestions"
         android:padding="11dp"
         android:textColor="#FFFFFF"
         android:textColorHint="#7D7D7D"
         android:textSize="13sp" />
+
+    <CheckBox
+        android:id="@+id/cb_show_secret"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="8dp"
+        android:text="Show secret"
+        android:textColor="#8B949E"
+        android:textSize="12sp" />
 
     <EditText
         android:id="@+id/et_sync_id"
@@ -47,7 +56,7 @@
         android:layout_marginBottom="12dp"
         android:background="@drawable/bg_input_dark"
         android:hint="Personal Sync ID"
-        android:inputType="text"
+        android:inputType="textVisiblePassword|textNoSuggestions"
         android:padding="11dp"
         android:textColor="#FFFFFF"
         android:textColorHint="#7D7D7D"

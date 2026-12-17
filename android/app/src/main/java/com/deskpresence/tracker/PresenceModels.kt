@@ -15,6 +15,41 @@ data class SyncConfig(
             (firebaseUrl.startsWith("https://", ignoreCase = true) ||
                 firebaseUrl.startsWith("http://", ignoreCase = true)) &&
             syncId.isNotBlank()
+
+    fun normalized(): SyncConfig {
+        var url = firebaseUrl.trim()
+        var secret = firebaseSecret.trim()
+        var id = syncId.trim()
+
+        // Allow pasting full Firebase REST endpoint like https://...app/presence/<id>.json?auth=<secret>
+        val queryIdx = url.indexOf('?')
+        if (queryIdx != -1) {
+            val query = url.substring(queryIdx + 1)
+            url = url.substring(0, queryIdx)
+            query.split('&').forEach { pair ->
+                val eqIdx = pair.indexOf('=')
+                if (eqIdx > 0 && pair.substring(0, eqIdx) == "auth" && secret.isEmpty()) {
+                    secret = java.net.URLDecoder.decode(pair.substring(eqIdx + 1), "UTF-8").trim()
+                }
+            }
+        }
+
+        val presenceIdx = url.indexOf("/presence/", ignoreCase = true)
+        if (presenceIdx != -1) {
+            val tail = url.substring(presenceIdx + "/presence/".length).removeSuffix(".json").trim('/')
+            url = url.substring(0, presenceIdx)
+            if (id.isEmpty() && tail.isNotEmpty()) {
+                id = java.net.URLDecoder.decode(tail, "UTF-8").trim()
+            }
+        }
+
+        return SyncConfig(
+            enabled = enabled,
+            firebaseUrl = url.trim().trimEnd('/'),
+            firebaseSecret = secret,
+            syncId = id
+        )
+    }
 }
 
 data class PresenceState(

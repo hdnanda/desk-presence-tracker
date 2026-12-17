@@ -25,6 +25,16 @@ class PresenceModelsTest {
             "https://example-rtdb.firebaseio.com/presence/my%20sync.json?auth=sec123",
             PresenceRepository.buildEndpointUrl(valid)
         )
+
+        val pastedFullUrl = SyncConfig(
+            enabled = true,
+            firebaseUrl = "https://example-rtdb.firebaseio.com/presence/desk-1.json?auth=mysecret",
+            firebaseSecret = "",
+            syncId = ""
+        ).normalized()
+        assertEquals("https://example-rtdb.firebaseio.com", pastedFullUrl.firebaseUrl)
+        assertEquals("mysecret", pastedFullUrl.firebaseSecret)
+        assertEquals("desk-1", pastedFullUrl.syncId)
     }
 
     @Test

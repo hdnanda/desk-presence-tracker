@@ -51,6 +51,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val idlePollRunnable = object : Runnable {
+        override fun run() {
+            val cfg = ConfigStore.load(this@MainActivity)
+            if (cfg.isConfigured && currentState.mode == "idle") {
+                refreshFromRemoteAndConnect()
+                mainHandler.postDelayed(this, 4000L)
+            }
+        }
+    }
+
     private val stateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             currentState = PresenceRepository.latestState
@@ -75,6 +85,7 @@ class MainActivity : AppCompatActivity() {
         flipSec.setTag("SEC")
 
         syncBadgeBtn.setOnClickListener { showSyncConfigDialog() }
+        statusPill.setOnClickListener { refreshFromRemoteAndConnect() }
         btnPrimaryAction.setOnClickListener { handlePrimaryButtonClick() }
 
         requestNotificationPermissionIfNeeded()
@@ -96,10 +107,12 @@ class MainActivity : AppCompatActivity() {
         }
         refreshFromRemoteAndConnect()
         mainHandler.post(tickRunnable)
+        mainHandler.postDelayed(idlePollRunnable, 4000L)
     }
 
     override fun onStop() {
         mainHandler.removeCallbacks(tickRunnable)
+        mainHandler.removeCallbacks(idlePollRunnable)
         try {
             unregisterReceiver(stateReceiver)
         } catch (_: Exception) {
@@ -130,6 +143,10 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             renderUi()
+            mainHandler.removeCallbacks(idlePollRunnable)
+            if (currentState.mode == "idle") {
+                mainHandler.postDelayed(idlePollRunnable, 4000L)
+            }
         }
     }
 
@@ -255,6 +272,7 @@ class MainActivity : AppCompatActivity() {
         val cbEnabled = dialogView.findViewById<CheckBox>(R.id.cb_sync_enabled)
         val etUrl = dialogView.findViewById<EditText>(R.id.et_firebase_url)
         val etSecret = dialogView.findViewById<EditText>(R.id.et_firebase_secret)
+        val cbShowSecret = dialogView.findViewById<CheckBox>(R.id.cb_show_secret)
         val etSyncId = dialogView.findViewById<EditText>(R.id.et_sync_id)
         val tvTestStatus = dialogView.findViewById<TextView>(R.id.tv_test_status)
         val btnTest = dialogView.findViewById<Button>(R.id.btn_test_connection)
@@ -265,13 +283,27 @@ class MainActivity : AppCompatActivity() {
         etSecret.setText(existing.firebaseSecret)
         etSyncId.setText(existing.syncId)
 
+        cbShowSecret.setOnCheckedChangeListener { _, isChecked ->
+            val sel = etSecret.selectionEnd.coerceAtLeast(0)
+            etSecret.inputType = if (isChecked) {
+                android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            } else {
+                android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            }
+            etSecret.setSelection(sel.coerceAtMost(etSecret.text?.length ?: 0))
+        }
+
         btnTest.setOnClickListener {
             val draft = SyncConfig(
                 enabled = true,
-                firebaseUrl = etUrl.text.toString().trim().trimEnd('/'),
-                firebaseSecret = etSecret.text.toString().trim(),
-                syncId = etSyncId.text.toString().trim()
-            )
+                firebaseUrl = etUrl.text.toString(),
+                firebaseSecret = etSecret.text.toString(),
+                syncId = etSyncId.text.toString()
+            ).normalized()
+            etUrl.setText(draft.firebaseUrl)
+            etSecret.setText(draft.firebaseSecret)
+            etSyncId.setText(draft.syncId)
+
             tvTestStatus.setTextColor(0xFF9E9E9E.toInt())
             tvTestStatus.text = "Testing..."
             uiScope.launch {
@@ -281,7 +313,12 @@ class MainActivity : AppCompatActivity() {
                     tvTestStatus.text = "Connected (mode: ${st.mode})"
                 }.onFailure { err ->
                     tvTestStatus.setTextColor(0xFFF85149.toInt())
-                    tvTestStatus.text = err.message ?: "Failed"
+                    val msg = err.message ?: "Failed"
+                    tvTestStatus.text = if (msg.contains("401")) {
+                        "$msg (check Auth Secret / no extra spaces)"
+                    } else {
+                        msg
+                    }
                 }
             }
         }
@@ -293,10 +330,10 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Save") { _, _ ->
                 val saved = SyncConfig(
                     enabled = cbEnabled.isChecked,
-                    firebaseUrl = etUrl.text.toString().trim().trimEnd('/'),
-                    firebaseSecret = etSecret.text.toString().trim(),
-                    syncId = etSyncId.text.toString().trim()
-                )
+                    firebaseUrl = etUrl.text.toString(),
+                    firebaseSecret = etSecret.text.toString(),
+                    syncId = etSyncId.text.toString()
+                ).normalized()
                 ConfigStore.save(this, saved)
                 refreshFromRemoteAndConnect()
             }
