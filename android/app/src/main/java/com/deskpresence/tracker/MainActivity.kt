@@ -61,6 +61,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val activitySseListener = object : PresenceRepository.SseListener {
+        override fun onState(state: PresenceState) {
+            runOnUiThread {
+                currentState = state
+                BreakWidgetProvider.updateAllWidgets(this@MainActivity, state)
+                if (state.mode == "working" || state.mode == "break") {
+                    PresenceMonitorService.startOrUpdate(this@MainActivity)
+                }
+                renderUi()
+            }
+        }
+
+        override fun onStatus(status: String) {
+            runOnUiThread { renderUi() }
+        }
+    }
+
     private val stateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             currentState = PresenceRepository.latestState
@@ -112,8 +129,9 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         mainHandler.removeCallbacks(tickRunnable)
         mainHandler.removeCallbacks(idlePollRunnable)
+        PresenceRepository.removeListener(activitySseListener)
         if (currentState.mode == "idle") {
-            PresenceRepository.stopSse()
+            PresenceRepository.stopSse(clearListeners = false)
         }
         try {
             unregisterReceiver(stateReceiver)
@@ -136,22 +154,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Open/reuse single passive SSE stream while foregrounded — zero polling HTTP chatter
-        PresenceRepository.startSse(
-            config = cfg,
-            onState = { state ->
-                runOnUiThread {
-                    currentState = state
-                    BreakWidgetProvider.updateAllWidgets(this@MainActivity, state)
-                    if (state.mode == "working" || state.mode == "break") {
-                        PresenceMonitorService.startOrUpdate(this@MainActivity)
-                    }
-                    renderUi()
-                }
-            },
-            onStatus = { _ ->
-                runOnUiThread { renderUi() }
-            }
-        )
+        PresenceRepository.startSse(config = cfg, listener = activitySseListener)
     }
 
     private fun handlePrimaryButtonClick() {

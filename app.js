@@ -892,9 +892,14 @@ class DeskTrackerApp {
         updatedBy: 'mobile-web'
       };
     } else {
+      const remaining = this.remoteState.pausedRemainingMs;
+      const restoredDue = (typeof remaining === 'number' && remaining > 0) ? (nowMs + remaining) : this.remoteState.nextCheckInDue;
       patch = {
         mode: 'working',
         breakEndedAt: nowIso,
+        breakStartedAt: null,
+        pausedRemainingMs: null,
+        ...(restoredDue ? { nextCheckInDue: restoredDue } : {}),
         updatedAt: nowMs,
         updatedBy: 'mobile-web'
       };
@@ -1494,10 +1499,16 @@ class DeskTrackerApp {
 
     // Reschedule next check-in interval
     const intervalMs = this.currentSession.interval * 60 * 1000;
-    this.currentSession.nextCheckInDue = Date.now() + intervalMs;
+    const nowMs = Date.now();
+    this.currentSession.nextCheckInDue = nowMs + intervalMs;
+    this.currentSession.syncUpdatedAt = nowMs;
+    this.lastSyncedUpdatedAtMs = nowMs;
 
     // Persist to IndexedDB
     await window.presenceDB.saveActiveSession(this.currentSession);
+    if (window.syncClient && window.syncClient.isConfigured()) {
+      window.syncClient.pushState(this.buildSyncPayload('working', { updatedAt: nowMs }));
+    }
 
     // Close modal & stop alerts
     this.modalCheckin.classList.remove('active');
@@ -1516,9 +1527,15 @@ class DeskTrackerApp {
     this.currentSession.snoozeCount = currentSnoozes + 1;
     // Postpone next check-in by 5 minutes
     const snoozeDurationMs = 5 * 60 * 1000;
-    this.currentSession.nextCheckInDue = Date.now() + snoozeDurationMs;
+    const nowMs = Date.now();
+    this.currentSession.nextCheckInDue = nowMs + snoozeDurationMs;
+    this.currentSession.syncUpdatedAt = nowMs;
+    this.lastSyncedUpdatedAtMs = nowMs;
 
     await window.presenceDB.saveActiveSession(this.currentSession);
+    if (window.syncClient && window.syncClient.isConfigured()) {
+      window.syncClient.pushState(this.buildSyncPayload('working', { updatedAt: nowMs }));
+    }
 
     this.modalCheckin.classList.remove('active');
     this.stopTitleFlash();
@@ -1568,10 +1585,16 @@ class DeskTrackerApp {
 
     // Reschedule next check-in interval
     const intervalMs = this.currentSession.interval * 60 * 1000;
-    this.currentSession.nextCheckInDue = Date.now() + intervalMs;
+    const nowMs = Date.now();
+    this.currentSession.nextCheckInDue = nowMs + intervalMs;
+    this.currentSession.syncUpdatedAt = nowMs;
+    this.lastSyncedUpdatedAtMs = nowMs;
 
     // Persist to IndexedDB
     await window.presenceDB.saveActiveSession(this.currentSession);
+    if (window.syncClient && window.syncClient.isConfigured()) {
+      window.syncClient.pushState(this.buildSyncPayload('working', { updatedAt: nowMs }));
+    }
 
     // Close modal & stop alerts
     this.modalCheckin.classList.remove('active');

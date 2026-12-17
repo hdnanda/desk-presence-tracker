@@ -14,9 +14,15 @@ import okhttp3.sse.EventSources
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.time.Instant
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.TimeUnit
 
 object PresenceRepository {
+    interface SseListener {
+        fun onState(state: PresenceState)
+        fun onStatus(status: String)
+    }
+
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     private val restClient: OkHttpClient = OkHttpClient.Builder()
@@ -43,10 +49,7 @@ object PresenceRepository {
     private var activeEventSource: EventSource? = null
     @Volatile
     private var activeUrl: String? = null
-    @Volatile
-    private var onStateCallback: ((PresenceState) -> Unit)? = null
-    @Volatile
-    private var onStatusCallback: ((String) -> Unit)? = null
+    private val listeners = CopyOnWriteArraySet<SseListener>()
 
     fun buildEndpointUrl(config: SyncConfig): String? {
         val base = config.firebaseUrl.trim().trimEnd('/')
@@ -118,6 +121,12 @@ object PresenceRepository {
         } else {
             patch.put("mode", "working")
             patch.put("breakEndedAt", nowIso)
+            patch.put("breakStartedAt", JSONObject.NULL)
+            val remaining = fresh.pausedRemainingMs
+            if (remaining != null && remaining > 0L) {
+                patch.put("nextCheckInDue", nowMs + remaining)
+            }
+            patch.put("pausedRemainingMs", JSONObject.NULL)
             patch.put("updatedAt", nowMs)
             patch.put("updatedBy", actor)
         }
@@ -151,26 +160,31 @@ object PresenceRepository {
         return activeEventSource != null && activeUrl == url && (syncStatus == "Synced" || syncStatus == "Connecting")
     }
 
-    fun startSse(
-        config: SyncConfig,
-        onState: (PresenceState) -> Unit,
-        onStatus: (String) -> Unit
-    ) {
+    fun addListener(listener: SseListener) {
+        listeners.add(listener)
+    }
+
+    fun removeListener(listener: SseListener) {
+        listeners.remove(listener)
+    }
+
+    fun startSse(config: SyncConfig, listener: SseListener? = null) {
+        if (listener != null) {
+            listeners.add(listener)
+        }
         val url = buildEndpointUrl(config) ?: return
-        onStateCallback = onState
-        onStatusCallback = onStatus
 
         // Reuse existing healthy SSE stream instead of tearing down and re-fetching put snapshot
         if (activeEventSource != null && activeUrl == url && (syncStatus == "Synced" || syncStatus == "Connecting")) {
-            onStatus(syncStatus)
-            onState(latestState)
+            listener?.onStatus(syncStatus)
+            listener?.onState(latestState)
             return
         }
 
-        stopSse(clearCallbacks = false)
+        stopSse(clearListeners = false)
         activeUrl = url
         syncStatus = "Connecting"
-        onStatusCallback?.invoke("Connecting")
+        listeners.forEach { it.onStatus("Connecting") }
 
         val req = Request.Builder()
             .url(url)
@@ -185,7 +199,7 @@ object PresenceRepository {
                     if (eventSource !== activeEventSource) return
                     if (syncStatus != "Synced") {
                         syncStatus = "Synced"
-                        onStatusCallback?.invoke("Synced")
+                        listeners.forEach { it.onStatus("Synced") }
                     }
                 }
 
@@ -194,7 +208,7 @@ object PresenceRepository {
                     if (type == "keep-alive" || data.isBlank() || data.trim() == "null") {
                         if (syncStatus != "Synced") {
                             syncStatus = "Synced"
-                            onStatusCallback?.invoke("Synced")
+                            listeners.forEach { it.onStatus("Synced") }
                         }
                         return
                     }
@@ -212,10 +226,10 @@ object PresenceRepository {
                         val statusChanged = syncStatus != "Synced"
                         syncStatus = "Synced"
                         if (statusChanged) {
-                            onStatusCallback?.invoke("Synced")
+                            listeners.forEach { it.onStatus("Synced") }
                         }
                         if (changed || type == "put") {
-                            onStateCallback?.invoke(nextState)
+                            listeners.forEach { it.onState(nextState) }
                         }
                     } catch (_: Exception) {
                     }
@@ -227,7 +241,7 @@ object PresenceRepository {
                     activeEventSource = null
                     activeUrl = null
                     syncStatus = "Reconnecting"
-                    onStatusCallback?.invoke("Reconnecting")
+                    listeners.forEach { it.onStatus("Reconnecting") }
                 }
 
                 override fun onClosed(eventSource: EventSource) {
@@ -235,22 +249,21 @@ object PresenceRepository {
                     activeEventSource = null
                     activeUrl = null
                     syncStatus = "Disconnected"
-                    onStatusCallback?.invoke("Disconnected")
+                    listeners.forEach { it.onStatus("Disconnected") }
                 }
             }
         )
         activeEventSource = createdSource
     }
 
-    fun stopSse(clearCallbacks: Boolean = true) {
+    fun stopSse(clearListeners: Boolean = true) {
         val prev = activeEventSource
         activeEventSource = null
         activeUrl = null
         prev?.cancel()
         syncStatus = "Disconnected"
-        if (clearCallbacks) {
-            onStateCallback = null
-            onStatusCallback = null
+        if (clearListeners) {
+            listeners.clear()
         }
     }
 

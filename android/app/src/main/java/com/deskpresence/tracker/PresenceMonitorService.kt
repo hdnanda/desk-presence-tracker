@@ -26,6 +26,20 @@ class PresenceMonitorService : Service() {
     private var isForegroundStarted = false
     private var lastNotifiedSignature: String? = null
 
+    private val sseListener = object : PresenceRepository.SseListener {
+        override fun onState(state: PresenceState) {
+            reconnectAttempts = 0
+            onNewPresenceState(state)
+        }
+
+        override fun onStatus(status: String) {
+            sendBroadcast(Intent(ACTION_STATE_UPDATED).setPackage(packageName).putExtra("status", status))
+            if (status == "Reconnecting") {
+                scheduleReconnect()
+            }
+        }
+    }
+
     private val reconnectRunnable = Runnable {
         connectIfConfigured()
     }
@@ -71,19 +85,7 @@ class PresenceMonitorService : Service() {
             return
         }
 
-        PresenceRepository.startSse(
-            config = config,
-            onState = { state ->
-                reconnectAttempts = 0
-                onNewPresenceState(state)
-            },
-            onStatus = { status ->
-                sendBroadcast(Intent(ACTION_STATE_UPDATED).setPackage(packageName).putExtra("status", status))
-                if (status == "Reconnecting") {
-                    scheduleReconnect()
-                }
-            }
-        )
+        PresenceRepository.startSse(config = config, listener = sseListener)
     }
 
     private fun scheduleReconnect() {
@@ -126,7 +128,8 @@ class PresenceMonitorService : Service() {
     private fun stopServiceCleanly() {
         mainHandler.removeCallbacks(reconnectRunnable)
         lastNotifiedSignature = null
-        PresenceRepository.stopSse()
+        PresenceRepository.removeListener(sseListener)
+        PresenceRepository.stopSse(clearListeners = false)
         BreakWidgetProvider.updateAllWidgets(this, PresenceState(mode = "idle"))
         sendBroadcast(Intent(ACTION_STATE_UPDATED).setPackage(packageName))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -221,7 +224,8 @@ class PresenceMonitorService : Service() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(reconnectRunnable)
-        PresenceRepository.stopSse()
+        PresenceRepository.removeListener(sseListener)
+        PresenceRepository.stopSse(clearListeners = false)
         scope.cancel()
         super.onDestroy()
     }
