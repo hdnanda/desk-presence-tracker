@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="18dp">
+
+    <CheckBox
+        android:id="@+id/cb_sync_enabled"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="10dp"
+        android:text="Enable real-time Break Mode sync"
+        android:textColor="#E6EDF3"
+        android:textSize="14sp" />
+
+    <EditText
+        android:id="@+id/et_firebase_url"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="10dp"
+        android:background="@drawable/bg_input_dark"
+        android:hint="Firebase RTDB URL"
+        android:inputType="textUri"
+        android:padding="11dp"
+        android:textColor="#FFFFFF"
+        android:textColorHint="#7D7D7D"
+        android:textSize="13sp" />
+
+    <EditText
+        android:id="@+id/et_firebase_secret"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="10dp"
+        android:background="@drawable/bg_input_dark"
+        android:hint="Auth Secret / Token"
+        android:inputType="textPassword"
+        android:padding="11dp"
+        android:textColor="#FFFFFF"
+        android:textColorHint="#7D7D7D"
+        android:textSize="13sp" />
+
+    <EditText
+        android:id="@+id/et_sync_id"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="12dp"
+        android:background="@drawable/bg_input_dark"
+        android:hint="Personal Sync ID"
+        android:inputType="text"
+        android:padding="11dp"
+        android:textColor="#FFFFFF"
+        android:textColorHint="#7D7D7D"
+        android:textSize="13sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btn_test_connection"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:background="@drawable/bg_pill_idle"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:stateListAnimator="@null"
+            android:text="Test"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/tv_test_status"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:text=""
+            android:textSize="12sp" />
+    </LinearLayout>
+
+</LinearLayout>

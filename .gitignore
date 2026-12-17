@@ -1,3 +1,12 @@
 *.log
 .DS_Store
 Thumbs.db
+
+# Android build & local config artifacts
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.iml
+.idea/
