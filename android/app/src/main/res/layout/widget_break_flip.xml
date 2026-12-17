@@ -43,19 +43,19 @@
         android:clickable="true"
         android:focusable="true">
 
-        <!-- Subtle top/bottom split shading -->
+        <!-- Subtle top/bottom split shading (LinearLayout/FrameLayout only; android.view.View is not @RemoteView before API 31) -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:orientation="vertical">
 
-            <View
+            <FrameLayout
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_weight="1"
                 android:background="#101010" />
 
-            <View
+            <FrameLayout
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_weight="1"
@@ -82,7 +82,6 @@
             android:layout_height="wrap_content"
             android:layout_centerInParent="true"
             android:fontFamily="sans-serif"
-            android:fontFeatureSettings="tnum"
             android:includeFontPadding="false"
             android:textColor="#FFFFFF"
             android:textSize="34sp"
@@ -94,7 +93,6 @@
             android:layout_height="wrap_content"
             android:layout_centerInParent="true"
             android:fontFamily="sans-serif"
-            android:fontFeatureSettings="tnum"
             android:includeFontPadding="false"
             android:text="--:--"
             android:textColor="#6E7681"
@@ -103,7 +101,7 @@
             android:visibility="gone" />
 
         <!-- Crisp 2dp horizontal split-flap hinge line -->
-        <View
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="2dp"
             android:layout_centerVertical="true"
