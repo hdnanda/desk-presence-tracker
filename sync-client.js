@@ -158,6 +158,7 @@ class SyncClient {
   }
 
   setStatus(nextStatus, detail = '') {
+    if (this.status === nextStatus && !detail) return;
     this.status = nextStatus;
     if (typeof this.onStatusCallback === 'function') {
       this.onStatusCallback(nextStatus, detail);
@@ -173,8 +174,18 @@ class SyncClient {
       return;
     }
 
+    const url = this.buildEndpointUrl();
+    if (this.isListening && this.eventSource && this.listeningUrl === url && this.eventSource.readyState !== EventSource.CLOSED) {
+      this.setStatus(this.status);
+      if (this.nodeState && typeof this.onStateCallback === 'function') {
+        this.onStateCallback({ ...this.nodeState }, { eventType: 'cached', initial: false });
+      }
+      return;
+    }
+
     this.stopListening(false);
     this.isListening = true;
+    this.listeningUrl = url;
     this.reconnectDelayMs = 1000;
     this.connectEventSource();
   }
@@ -282,6 +293,7 @@ class SyncClient {
 
   stopListening(resetCallbacks = true) {
     this.isListening = false;
+    this.listeningUrl = null;
     if (this.reconnectTimerId) {
       clearTimeout(this.reconnectTimerId);
       this.reconnectTimerId = null;

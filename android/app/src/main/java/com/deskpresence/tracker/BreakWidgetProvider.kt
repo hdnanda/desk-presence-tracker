@@ -107,7 +107,15 @@ class BreakWidgetProvider : AppWidgetProvider() {
         const val ACTION_WIDGET_TOGGLE = "com.deskpresence.tracker.ACTION_WIDGET_TOGGLE"
         const val ACTION_WIDGET_REFRESH = "com.deskpresence.tracker.ACTION_WIDGET_REFRESH"
 
-        fun updateAllWidgets(context: Context, state: PresenceState) {
+        @Volatile
+        private var lastWidgetSignature: String? = null
+
+        fun updateAllWidgets(context: Context, state: PresenceState, force: Boolean = false) {
+            val sig = "${state.mode}|${state.startedAt}|${state.breakStartedAt}|${state.nextCheckInDue}"
+            if (!force && sig == lastWidgetSignature) {
+                return
+            }
+            lastWidgetSignature = sig
             val manager = AppWidgetManager.getInstance(context)
             val ids = manager.getAppWidgetIds(ComponentName(context, BreakWidgetProvider::class.java))
             if (ids.isNotEmpty()) {

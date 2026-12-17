@@ -758,15 +758,6 @@ class DeskTrackerApp {
     this.showScreen('remote');
     this.startCloudSyncIfConfigured();
 
-    if (window.syncClient && window.syncClient.isConfigured()) {
-      window.syncClient.fetchState().then((state) => {
-        if (state && typeof state === 'object') {
-          this.remoteState = { ...state };
-          this.renderMobileRemoteUI();
-        }
-      }).catch(() => {});
-    }
-
     this.renderMobileRemoteUI();
     this.startRemoteTimerLoop();
   }

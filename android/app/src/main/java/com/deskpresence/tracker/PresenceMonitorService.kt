@@ -24,6 +24,7 @@ class PresenceMonitorService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var reconnectAttempts = 0
     private var isForegroundStarted = false
+    private var lastNotifiedSignature: String? = null
 
     private val reconnectRunnable = Runnable {
         connectIfConfigured()
@@ -93,13 +94,20 @@ class PresenceMonitorService : Service() {
     }
 
     private fun onNewPresenceState(state: PresenceState) {
-        BreakWidgetProvider.updateAllWidgets(this, state)
-        sendBroadcast(Intent(ACTION_STATE_UPDATED).setPackage(packageName))
-
         if (state.mode == "idle") {
+            lastNotifiedSignature = null
             stopServiceCleanly()
             return
         }
+
+        val sig = "${state.mode}|${state.sessionId}|${state.startedAt}|${state.breakStartedAt}|${state.nextCheckInDue}"
+        if (sig == lastNotifiedSignature && isForegroundStarted) {
+            return
+        }
+        lastNotifiedSignature = sig
+
+        BreakWidgetProvider.updateAllWidgets(this, state)
+        sendBroadcast(Intent(ACTION_STATE_UPDATED).setPackage(packageName))
 
         ensureForeground(state)
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -111,11 +119,13 @@ class PresenceMonitorService : Service() {
         if (!isForegroundStarted) {
             startForeground(NOTIF_ID, notification)
             isForegroundStarted = true
+            lastNotifiedSignature = "${state.mode}|${state.sessionId}|${state.startedAt}|${state.breakStartedAt}|${state.nextCheckInDue}"
         }
     }
 
     private fun stopServiceCleanly() {
         mainHandler.removeCallbacks(reconnectRunnable)
+        lastNotifiedSignature = null
         PresenceRepository.stopSse()
         BreakWidgetProvider.updateAllWidgets(this, PresenceState(mode = "idle"))
         sendBroadcast(Intent(ACTION_STATE_UPDATED).setPackage(packageName))

@@ -39,7 +39,14 @@ object PresenceRepository {
         private set
 
     private var activeNodeJson: JSONObject? = null
+    @Volatile
     private var activeEventSource: EventSource? = null
+    @Volatile
+    private var activeUrl: String? = null
+    @Volatile
+    private var onStateCallback: ((PresenceState) -> Unit)? = null
+    @Volatile
+    private var onStatusCallback: ((String) -> Unit)? = null
 
     fun buildEndpointUrl(config: SyncConfig): String? {
         val base = config.firebaseUrl.trim().trimEnd('/')
@@ -139,33 +146,56 @@ object PresenceRepository {
         }
     }
 
+    fun isSseActiveFor(config: SyncConfig): Boolean {
+        val url = buildEndpointUrl(config) ?: return false
+        return activeEventSource != null && activeUrl == url && (syncStatus == "Synced" || syncStatus == "Connecting")
+    }
+
     fun startSse(
         config: SyncConfig,
         onState: (PresenceState) -> Unit,
         onStatus: (String) -> Unit
     ) {
-        stopSse()
         val url = buildEndpointUrl(config) ?: return
+        onStateCallback = onState
+        onStatusCallback = onStatus
+
+        // Reuse existing healthy SSE stream instead of tearing down and re-fetching put snapshot
+        if (activeEventSource != null && activeUrl == url && (syncStatus == "Synced" || syncStatus == "Connecting")) {
+            onStatus(syncStatus)
+            onState(latestState)
+            return
+        }
+
+        stopSse(clearCallbacks = false)
+        activeUrl = url
         syncStatus = "Connecting"
-        onStatus("Connecting")
+        onStatusCallback?.invoke("Connecting")
 
         val req = Request.Builder()
             .url(url)
             .header("Accept", "text/event-stream")
             .build()
 
-        activeEventSource = EventSources.createFactory(sseClient).newEventSource(
+        lateinit var createdSource: EventSource
+        createdSource = EventSources.createFactory(sseClient).newEventSource(
             req,
             object : EventSourceListener() {
                 override fun onOpen(eventSource: EventSource, response: Response) {
-                    syncStatus = "Synced"
-                    onStatus("Synced")
+                    if (eventSource !== activeEventSource) return
+                    if (syncStatus != "Synced") {
+                        syncStatus = "Synced"
+                        onStatusCallback?.invoke("Synced")
+                    }
                 }
 
                 override fun onEvent(eventSource: EventSource, id: String?, type: String?, data: String) {
+                    if (eventSource !== activeEventSource) return
                     if (type == "keep-alive" || data.isBlank() || data.trim() == "null") {
-                        syncStatus = "Synced"
-                        onStatus("Synced")
+                        if (syncStatus != "Synced") {
+                            syncStatus = "Synced"
+                            onStatusCallback?.invoke("Synced")
+                        }
                         return
                     }
                     try {
@@ -177,31 +207,59 @@ object PresenceRepository {
                             "patch" -> applyPatch(path, payloadData as? JSONObject)
                         }
                         val nextState = PresenceState.fromJson(activeNodeJson)
+                        val changed = hasMeaningfulChange(latestState, nextState)
                         latestState = nextState
+                        val statusChanged = syncStatus != "Synced"
                         syncStatus = "Synced"
-                        onStatus("Synced")
-                        onState(nextState)
+                        if (statusChanged) {
+                            onStatusCallback?.invoke("Synced")
+                        }
+                        if (changed || type == "put") {
+                            onStateCallback?.invoke(nextState)
+                        }
                     } catch (_: Exception) {
                     }
                 }
 
                 override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
+                    // Crucial guard: ignore callbacks from superseded/cancelled EventSources
+                    if (eventSource !== activeEventSource) return
+                    activeEventSource = null
+                    activeUrl = null
                     syncStatus = "Reconnecting"
-                    onStatus("Reconnecting")
+                    onStatusCallback?.invoke("Reconnecting")
                 }
 
                 override fun onClosed(eventSource: EventSource) {
+                    if (eventSource !== activeEventSource) return
+                    activeEventSource = null
+                    activeUrl = null
                     syncStatus = "Disconnected"
-                    onStatus("Disconnected")
+                    onStatusCallback?.invoke("Disconnected")
                 }
             }
         )
+        activeEventSource = createdSource
     }
 
-    fun stopSse() {
-        activeEventSource?.cancel()
+    fun stopSse(clearCallbacks: Boolean = true) {
+        val prev = activeEventSource
         activeEventSource = null
+        activeUrl = null
+        prev?.cancel()
         syncStatus = "Disconnected"
+        if (clearCallbacks) {
+            onStateCallback = null
+            onStatusCallback = null
+        }
+    }
+
+    private fun hasMeaningfulChange(prev: PresenceState, next: PresenceState): Boolean {
+        return prev.mode != next.mode ||
+            prev.sessionId != next.sessionId ||
+            prev.startedAt != next.startedAt ||
+            prev.breakStartedAt != next.breakStartedAt ||
+            prev.nextCheckInDue != next.nextCheckInDue
     }
 
     @Synchronized

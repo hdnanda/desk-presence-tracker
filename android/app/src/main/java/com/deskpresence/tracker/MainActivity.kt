@@ -54,9 +54,9 @@ class MainActivity : AppCompatActivity() {
     private val idlePollRunnable = object : Runnable {
         override fun run() {
             val cfg = ConfigStore.load(this@MainActivity)
-            if (cfg.isConfigured && currentState.mode == "idle") {
+            if (cfg.isConfigured && currentState.mode == "idle" && !PresenceRepository.isSseActiveFor(cfg)) {
                 refreshFromRemoteAndConnect()
-                mainHandler.postDelayed(this, 4000L)
+                mainHandler.postDelayed(this, 15000L)
             }
         }
     }
@@ -107,12 +107,14 @@ class MainActivity : AppCompatActivity() {
         }
         refreshFromRemoteAndConnect()
         mainHandler.post(tickRunnable)
-        mainHandler.postDelayed(idlePollRunnable, 4000L)
     }
 
     override fun onStop() {
         mainHandler.removeCallbacks(tickRunnable)
         mainHandler.removeCallbacks(idlePollRunnable)
+        if (currentState.mode == "idle") {
+            PresenceRepository.stopSse()
+        }
         try {
             unregisterReceiver(stateReceiver)
         } catch (_: Exception) {
@@ -133,21 +135,23 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        uiScope.launch {
-            val res = PresenceRepository.fetchState(cfg)
-            res.onSuccess { state ->
-                currentState = state
-                BreakWidgetProvider.updateAllWidgets(this@MainActivity, state)
-                if (state.mode == "working" || state.mode == "break") {
-                    PresenceMonitorService.startOrUpdate(this@MainActivity)
+        // Open/reuse single passive SSE stream while foregrounded — zero polling HTTP chatter
+        PresenceRepository.startSse(
+            config = cfg,
+            onState = { state ->
+                runOnUiThread {
+                    currentState = state
+                    BreakWidgetProvider.updateAllWidgets(this@MainActivity, state)
+                    if (state.mode == "working" || state.mode == "break") {
+                        PresenceMonitorService.startOrUpdate(this@MainActivity)
+                    }
+                    renderUi()
                 }
+            },
+            onStatus = { _ ->
+                runOnUiThread { renderUi() }
             }
-            renderUi()
-            mainHandler.removeCallbacks(idlePollRunnable)
-            if (currentState.mode == "idle") {
-                mainHandler.postDelayed(idlePollRunnable, 4000L)
-            }
-        }
+        )
     }
 
     private fun handlePrimaryButtonClick() {
