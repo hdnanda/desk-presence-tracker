@@ -155,6 +155,50 @@ object PresenceRepository {
         }
     }
 
+    suspend fun endSession(
+        context: Context,
+        actor: String = "mobile-web"
+    ): Result<PresenceState> = withContext(Dispatchers.IO) {
+        val config = ConfigStore.load(context)
+        if (!config.isConfigured) {
+            return@withContext Result.failure(IllegalStateException("Sync not configured"))
+        }
+        val url = buildEndpointUrl(config)
+            ?: return@withContext Result.failure(IllegalStateException("Invalid sync endpoint"))
+
+        val nowMs = System.currentTimeMillis()
+        val nowIso = Instant.ofEpochMilli(nowMs).toString()
+        val patch = JSONObject().apply {
+            put("mode", "idle")
+            put("sessionId", JSONObject.NULL)
+            put("startedAt", JSONObject.NULL)
+            put("breakStartedAt", JSONObject.NULL)
+            put("breakEndedAt", nowIso)
+            put("pausedRemainingMs", JSONObject.NULL)
+            put("nextCheckInDue", JSONObject.NULL)
+            put("updatedAt", nowMs)
+            put("updatedBy", actor)
+        }
+
+        runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("Accept", "application/json")
+                .patch(patch.toString().toRequestBody(jsonMediaType))
+                .build()
+            restClient.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) {
+                    throw IllegalStateException("PATCH HTTP ${res.code}: $body")
+                }
+                val idleState = PresenceState(mode = "idle", updatedAt = nowMs, updatedBy = actor)
+                activeNodeJson = JSONObject().put("mode", "idle").put("updatedAt", nowMs).put("updatedBy", actor)
+                latestState = idleState
+                idleState
+            }
+        }
+    }
+
     fun isSseActiveFor(config: SyncConfig): Boolean {
         val url = buildEndpointUrl(config) ?: return false
         return activeEventSource != null && activeUrl == url && (syncStatus == "Synced" || syncStatus == "Connecting")

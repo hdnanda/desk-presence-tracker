@@ -2,7 +2,7 @@
  * app.js - Desk Presence Tracker Core Application Logic
  */
 
-const APP_VERSION = 'v27';
+const APP_VERSION = 'v28';
 
 // Category Definitions
 const CATEGORIES = {
@@ -759,6 +759,11 @@ class DeskTrackerApp {
         remoteBreakEndedAt: remoteState.breakEndedAt,
         remoteBreakStartedAt: remoteState.breakStartedAt,
         remoteUpdatedAt: remoteUpdatedAtMs,
+        skipSyncPush: true
+      });
+    } else if (remoteState.mode === 'idle') {
+      await this.endDaySession({
+        endedAtMs: this.parseTimestampMs(remoteState.breakEndedAt) || remoteUpdatedAtMs || Date.now(),
         skipSyncPush: true
       });
     }
@@ -1669,13 +1674,16 @@ class DeskTrackerApp {
 
   // --- End Day & Summary ---
 
-  async endDaySession() {
+  async endDaySession(options = {}) {
     if (!this.currentSession) return;
 
     if (this.timerIntervalId) clearInterval(this.timerIntervalId);
     this.stopTitleFlash();
+    if (this.modalCheckin && this.modalCheckin.classList.contains('active')) {
+      this.modalCheckin.classList.remove('active');
+    }
 
-    const nowMs = Date.now();
+    const nowMs = (options.endedAtMs && this.parseTimestampMs(options.endedAtMs)) || Date.now();
     if (this.currentSession.onBreak) {
       this.finalizeBreakLogEntry(nowMs);
     }
@@ -1700,9 +1708,9 @@ class DeskTrackerApp {
 
     this.currentSession = null;
     this.updateBreakModeUI();
-    this.lastSyncedUpdatedAtMs = nowMs;
+    this.lastSyncedUpdatedAtMs = Math.max(Date.now(), nowMs);
 
-    if (window.syncClient && window.syncClient.isConfigured()) {
+    if (!options.skipSyncPush && window.syncClient && window.syncClient.isConfigured()) {
       window.syncClient.pushState(this.buildSyncPayload('idle', { updatedAt: nowMs }));
     }
   }

@@ -41,6 +41,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var flipMin: FlipCardView
     private lateinit var flipSec: FlipCardView
     private lateinit var btnPrimaryAction: Button
+    private lateinit var btnEndSession: Button
 
     private var currentState: PresenceState = PresenceState()
 
@@ -97,6 +98,7 @@ class MainActivity : AppCompatActivity() {
         flipMin = findViewById(R.id.flip_min)
         flipSec = findViewById(R.id.flip_sec)
         btnPrimaryAction = findViewById(R.id.btn_primary_action)
+        btnEndSession = findViewById(R.id.btn_end_session)
 
         flipMin.setTag("MIN")
         flipSec.setTag("SEC")
@@ -104,6 +106,7 @@ class MainActivity : AppCompatActivity() {
         syncBadgeBtn.setOnClickListener { showSyncConfigDialog() }
         statusPill.setOnClickListener { refreshFromRemoteAndConnect() }
         btnPrimaryAction.setOnClickListener { handlePrimaryButtonClick() }
+        btnEndSession.setOnClickListener { confirmAndEndSession() }
 
         requestNotificationPermissionIfNeeded()
 
@@ -179,6 +182,38 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun confirmAndEndSession() {
+        val mode = currentState.mode
+        if (mode != "working" && mode != "break") return
+
+        AlertDialog.Builder(this, R.style.Theme_DeskPresence_Dialog)
+            .setTitle("End Session")
+            .setMessage("End the active desktop tracking session and save today's log?")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("End Session") { _, _ ->
+                btnEndSession.isEnabled = false
+                btnPrimaryAction.isEnabled = false
+                uiScope.launch {
+                    val result = PresenceRepository.endSession(this@MainActivity, "mobile-web")
+                    result.onSuccess { idle ->
+                        currentState = idle
+                        BreakWidgetProvider.updateAllWidgets(this@MainActivity, idle, force = true)
+                        startService(
+                            Intent(this@MainActivity, PresenceMonitorService::class.java).apply {
+                                action = PresenceMonitorService.ACTION_STOP
+                            }
+                        )
+                        renderUi()
+                        Toast.makeText(this@MainActivity, "Session ended", Toast.LENGTH_SHORT).show()
+                    }.onFailure { err ->
+                        Toast.makeText(this@MainActivity, err.message ?: "Failed to end session", Toast.LENGTH_SHORT).show()
+                        renderUi()
+                    }
+                }
+            }
+            .show()
+    }
+
     private fun renderUi() {
         val cfg = ConfigStore.load(this)
         if (!cfg.isConfigured) {
@@ -242,6 +277,9 @@ class MainActivity : AppCompatActivity() {
                 btnPrimaryAction.setTextColor(0xFF6E7681.toInt())
             }
         }
+
+        btnEndSession.visibility = if (mode == "working" || mode == "break") View.VISIBLE else View.GONE
+        btnEndSession.isEnabled = (mode == "working" || mode == "break")
 
         updateTimerDigits()
     }

@@ -11,8 +11,8 @@ android {
         applicationId = "com.deskpresence.tracker"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "v27"
+        versionCode = 3
+        versionName = "v28"
     }
 
     buildTypes {
