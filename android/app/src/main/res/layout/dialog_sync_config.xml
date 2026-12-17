@@ -91,4 +91,13 @@
             android:textSize="12sp" />
     </LinearLayout>
 
+    <TextView
+        android:id="@+id/tv_app_version"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:text="Version v27"
+        android:textColor="#6E7681"
+        android:textSize="11sp" />
+
 </LinearLayout>

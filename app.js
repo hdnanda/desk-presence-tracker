@@ -2,6 +2,8 @@
  * app.js - Desk Presence Tracker Core Application Logic
  */
 
+const APP_VERSION = 'v27';
+
 // Category Definitions
 const CATEGORIES = {
   working: {
@@ -180,6 +182,10 @@ class DeskTrackerApp {
     this.inputImportBackup = document.getElementById('input-import-backup');
     this.backupStatusMsg = document.getElementById('backup-status-msg');
     this.btnSaveSettings = document.getElementById('btn-save-settings');
+    this.settingAppVersion = document.getElementById('setting-app-version');
+    if (this.settingAppVersion) {
+      this.settingAppVersion.textContent = `Version ${APP_VERSION}`;
+    }
 
     // Cloud Sync & Mobile Remote elements
     this.screenRemote = document.getElementById('screen-remote');
@@ -713,7 +719,21 @@ class DeskTrackerApp {
     }
 
     // Desktop is single source of truth; ignore our own echo updates
-    if (remoteState.updatedBy === 'desktop') return;
+    if (remoteState.updatedBy === 'desktop') {
+      // On initial reload/connect, heal Firebase if local nextCheckInDue differs by >2s (e.g. after updating SW)
+      if (meta && meta.initial && this.currentSession && window.syncClient && window.syncClient.isConfigured()) {
+        const localMode = this.currentSession.onBreak ? 'break' : 'working';
+        const remoteDue = this.parseTimestampMs(remoteState.nextCheckInDue) || 0;
+        const localDue = this.currentSession.nextCheckInDue || 0;
+        if (remoteState.mode !== localMode || Math.abs(remoteDue - localDue) > 2000) {
+          const nowMs = Date.now();
+          this.currentSession.syncUpdatedAt = nowMs;
+          this.lastSyncedUpdatedAtMs = nowMs;
+          window.syncClient.pushState(this.buildSyncPayload(localMode, { updatedAt: nowMs }));
+        }
+      }
+      return;
+    }
 
     const minKnownTs = Math.max(
       this.lastSyncedUpdatedAtMs || 0,

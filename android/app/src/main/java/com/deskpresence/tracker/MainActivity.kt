@@ -283,6 +283,13 @@ class MainActivity : AppCompatActivity() {
         val etSyncId = dialogView.findViewById<EditText>(R.id.et_sync_id)
         val tvTestStatus = dialogView.findViewById<TextView>(R.id.tv_test_status)
         val btnTest = dialogView.findViewById<Button>(R.id.btn_test_connection)
+        val tvAppVersion = dialogView.findViewById<TextView>(R.id.tv_app_version)
+
+        val versionName = runCatching {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(packageName, 0).versionName
+        }.getOrNull() ?: "v27"
+        tvAppVersion.text = "Version $versionName"
 
         val existing = ConfigStore.load(this)
         cbEnabled.isChecked = if (existing.firebaseUrl.isBlank()) true else existing.enabled
